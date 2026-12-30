@@ -1,0 +1,25 @@
+# Binaries and build outputs
+/honeyloop
+*.exe
+dist/
+coverage.out
+
+# Local runtime config and SQLite data
+/honeyloop.yaml
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Environment and OS junk
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# Private maintainer notes and hub skills, never committed
+/STATUS.md
+/PLAN.md
+/.agents/skills/release-go-binary/
+/.claude/skills/release-go-binary/
