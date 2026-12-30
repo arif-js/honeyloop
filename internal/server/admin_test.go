@@ -151,3 +151,75 @@ func TestAdminTranscriptEscapesXSSAndCSRFProtectsRemove(t *testing.T) {
 		t.Fatalf("expected 303 redirect after valid CSRF remove, got %d", recDel.Code)
 	}
 }
+
+func TestAdminEdgeExportersAndPrometheusMetrics(t *testing.T) {
+	adm, st := newTestAdmin(t)
+	defer func() { _ = st.Close() }()
+
+	now := time.Now().UTC()
+	err := st.WriteSync(context.Background(), storage.WritePayload{
+		Session: storage.SessionRecord{
+			ID:           "exp-sess-1",
+			IP:           "203.0.113.90",
+			UserAgent:    "bot/1",
+			Persona:      "saas-api",
+			Tier:         3,
+			RequestCount: 1,
+			FirstSeen:    now,
+			LastSeen:     now,
+		},
+		Event: storage.EventRecord{
+			SessionID:      "exp-sess-1",
+			IP:             "203.0.113.90",
+			Tier:           3,
+			Timestamp:      now,
+			Method:         "GET",
+			Path:           "/.env",
+			StatusCode:     200,
+			ResponseSource: "template",
+			ResponseBody:   "ok",
+		},
+		BlocklistAdd: &storage.BlocklistEntry{
+			IP:           "203.0.113.90",
+			Reason:       "env_probe",
+			FirstBlocked: now,
+			LastSeen:     now,
+			ExpiresAt:    now.Add(24 * time.Hour),
+		},
+	})
+	if err != nil {
+		t.Fatalf("WriteSync failed: %v", err)
+	}
+
+	h := adm.Handler()
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"/blocklist.caddy", "remote_ip 203.0.113.90"},
+		{"/blocklist.cloudflare", "203.0.113.90,Honeyloop: env_probe"},
+		{"/blocklist.crowdsec", "cscli decisions add --ip 203.0.113.90"},
+		{"/metrics", "honeyloop_requests_total"},
+	}
+	for _, tc := range cases {
+		// Must require admin auth.
+		reqUnauth := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		recUnauth := httptest.NewRecorder()
+		h.ServeHTTP(recUnauth, reqUnauth)
+		if recUnauth.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 without token on %s, got %d", tc.path, recUnauth.Code)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		req.Header.Set("X-Admin-Token", testAdminKey)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d", tc.path, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("expected %s to contain %q, got %q", tc.path, tc.want, rec.Body.String())
+		}
+	}
+}
+

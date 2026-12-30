@@ -18,6 +18,7 @@ type Tarpit struct {
 	maxDelay        time.Duration
 	dripBytesPerSec int
 	sem             chan struct{}
+	activeHook      func(delta int)
 }
 
 // NewTarpit builds a resource-bounded tarpit from configuration.
@@ -34,6 +35,17 @@ func NewTarpit(cfg config.TarpitConfig, maxConcurrent int) *Tarpit {
 	}
 }
 
+// SetActiveHook registers an optional observer invoked with +1/-1 while a semaphore slot is held.
+func (t *Tarpit) SetActiveHook(fn func(delta int)) {
+	t.activeHook = fn
+}
+
+func (t *Tarpit) addActive(delta int) {
+	if t.activeHook != nil {
+		t.activeHook(delta)
+	}
+}
+
 // Wait pauses for a jittered duration unless the request context is canceled or concurrency cap is full.
 // Returns the actual elapsed delay in milliseconds and whether the client stayed connected.
 func (t *Tarpit) Wait(ctx context.Context) (int64, bool) {
@@ -44,7 +56,11 @@ func (t *Tarpit) Wait(ctx context.Context) (int64, bool) {
 	// Non-blocking acquire: if max_concurrent_tarpits is saturated, return immediately instead of stalling the host.
 	select {
 	case t.sem <- struct{}{}:
-		defer func() { <-t.sem }()
+		t.addActive(1)
+		defer func() {
+			t.addActive(-1)
+			<-t.sem
+		}()
 	default:
 		return 0, true
 	}
@@ -67,12 +83,27 @@ func (t *Tarpit) Wait(ctx context.Context) (int64, bool) {
 }
 
 // WriteBody writes body either immediately or in slow-dripped chunks when drip_bytes_per_sec > 0.
-func (t *Tarpit) WriteBody(ctx context.Context, w http.ResponseWriter, body string) {
+// Returns the elapsed slow-drip delay in milliseconds (0 when immediate or bypassed).
+func (t *Tarpit) WriteBody(ctx context.Context, w http.ResponseWriter, body string) int64 {
 	if !t.enabled || t.dripBytesPerSec <= 0 || len(body) == 0 {
 		_, _ = io.WriteString(w, body)
-		return
+		return 0
 	}
 
+	// Non-blocking acquire: enforce max_concurrent_tarpits during slow-drip responses too.
+	select {
+	case t.sem <- struct{}{}:
+		t.addActive(1)
+		defer func() {
+			t.addActive(-1)
+			<-t.sem
+		}()
+	default:
+		_, _ = io.WriteString(w, body)
+		return 0
+	}
+
+	start := time.Now()
 	flusher, canFlush := w.(http.Flusher)
 	chunkSize := t.dripBytesPerSec / 4
 	if chunkSize < 1 {
@@ -89,7 +120,7 @@ func (t *Tarpit) WriteBody(ctx context.Context, w http.ResponseWriter, body stri
 			end = len(body)
 		}
 		if _, err := io.WriteString(w, body[offset:end]); err != nil {
-			return
+			return time.Since(start).Milliseconds()
 		}
 		if canFlush {
 			flusher.Flush()
@@ -100,10 +131,11 @@ func (t *Tarpit) WriteBody(ctx context.Context, w http.ResponseWriter, body stri
 			case <-timer.C:
 			case <-ctx.Done():
 				timer.Stop()
-				return
+				return time.Since(start).Milliseconds()
 			}
 		}
 	}
+	return time.Since(start).Milliseconds()
 }
 
 func (t *Tarpit) pickDelay() time.Duration {

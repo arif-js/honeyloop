@@ -16,16 +16,18 @@ import (
 	"time"
 
 	"honeyloop/internal/config"
+	"honeyloop/internal/metrics"
 	"honeyloop/internal/responder"
 	"honeyloop/internal/storage"
 	"honeyloop/web"
 )
 
-// AdminServer serves the token-protected local dashboard, JSON API, and blocklist exports.
+// AdminServer serves the token-protected local dashboard, JSON API, Prometheus metrics, and blocklist exports.
 type AdminServer struct {
 	cfg       *config.Config
 	store     *storage.Store
 	engine    *responder.Engine
+	metrics   *metrics.Collector
 	logger    *slog.Logger
 	tmpls     map[string]*template.Template
 	feedTpl   *template.Template
@@ -67,12 +69,20 @@ func NewAdminServer(cfg *config.Config, store *storage.Store, engine *responder.
 		cfg:       cfg,
 		store:     store,
 		engine:    engine,
+		metrics:   metrics.New(),
 		logger:    logger,
 		tmpls:     tmpls,
 		feedTpl:   feedTpl,
 		tokenHash: sha256.Sum256([]byte(cfg.Server.AdminToken)),
 		csrfToken: hex.EncodeToString(csrfBytes),
 	}, nil
+}
+
+// SetMetrics attaches a shared Prometheus metrics collector.
+func (a *AdminServer) SetMetrics(m *metrics.Collector) {
+	if m != nil {
+		a.metrics = m
+	}
 }
 
 // Handler returns the token-protected admin http.Handler.
@@ -92,7 +102,11 @@ func (a *AdminServer) Handler() http.Handler {
 	mux.HandleFunc("GET /blocklist.txt", a.handleBlocklistTxt)
 	mux.HandleFunc("GET /blocklist.nginx", a.handleBlocklistNginx)
 	mux.HandleFunc("GET /blocklist.json", a.handleBlocklistJSON)
+	mux.HandleFunc("GET /blocklist.caddy", a.handleBlocklistCaddy)
+	mux.HandleFunc("GET /blocklist.cloudflare", a.handleBlocklistCloudflare)
+	mux.HandleFunc("GET /blocklist.crowdsec", a.handleBlocklistCrowdSec)
 	mux.HandleFunc("GET /api/stats", a.handleAPIStats)
+	mux.HandleFunc("GET /metrics", a.handleMetrics)
 
 	return a.requireAuth(mux)
 }
@@ -297,6 +311,55 @@ func (a *AdminServer) handleBlocklistNginx(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+func (a *AdminServer) handleBlocklistCaddy(w http.ResponseWriter, r *http.Request) {
+	entries, err := a.store.ListBlocklist(r.Context())
+	if err != nil {
+		http.Error(w, "failed to load blocklist", http.StatusInternalServerError)
+		return
+	}
+	var ips []string
+	for _, e := range entries {
+		if ip, ok := storage.CanonicalIP(e.IP); ok {
+			ips = append(ips, ip)
+		}
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if len(ips) == 0 {
+		_, _ = fmt.Fprintln(w, "# No blocked IPs yet")
+		return
+	}
+	_, _ = fmt.Fprintf(w, "@honeyloop_blocked {\n\tremote_ip %s\n}\nrespond @honeyloop_blocked 403\n", strings.Join(ips, " "))
+}
+
+func (a *AdminServer) handleBlocklistCloudflare(w http.ResponseWriter, r *http.Request) {
+	entries, err := a.store.ListBlocklist(r.Context())
+	if err != nil {
+		http.Error(w, "failed to load blocklist", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	for _, e := range entries {
+		if ip, ok := storage.CanonicalIP(e.IP); ok {
+			reason := strings.NewReplacer(",", " ", "\r", " ", "\n", " ").Replace(strings.TrimSpace(e.Reason))
+			_, _ = fmt.Fprintf(w, "%s,Honeyloop: %s\n", ip, reason)
+		}
+	}
+}
+
+func (a *AdminServer) handleBlocklistCrowdSec(w http.ResponseWriter, r *http.Request) {
+	entries, err := a.store.ListBlocklist(r.Context())
+	if err != nil {
+		http.Error(w, "failed to load blocklist", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	for _, e := range entries {
+		if ip, ok := storage.CanonicalIP(e.IP); ok {
+			_, _ = fmt.Fprintf(w, "cscli decisions add --ip %s --duration 24h --reason honeyloop\n", ip)
+		}
+	}
+}
+
 func (a *AdminServer) handleBlocklistJSON(w http.ResponseWriter, r *http.Request) {
 	entries, err := a.store.ListBlocklist(r.Context())
 	if err != nil {
@@ -315,6 +378,15 @@ func (a *AdminServer) handleAPIStats(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(stats)
+}
+
+func (a *AdminServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	blockCount := 0
+	if stats, err := a.store.Stats(r.Context()); err == nil {
+		blockCount = stats.BlockedIPCount
+	}
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	_, _ = fmt.Fprint(w, a.metrics.RenderPrometheus(blockCount))
 }
 
 func (a *AdminServer) renderPage(w http.ResponseWriter, name string, data any) {

@@ -16,7 +16,9 @@ import (
 
 	"honeyloop/internal/alert"
 	"honeyloop/internal/config"
+	"honeyloop/internal/enrich"
 	"honeyloop/internal/filter"
+	"honeyloop/internal/metrics"
 	"honeyloop/internal/persona"
 	"honeyloop/internal/responder"
 	"honeyloop/internal/server"
@@ -68,7 +70,7 @@ func printUsage() {
 	fmt.Println("  honeyloop init [-o honeyloop.yaml] [--force]")
 	fmt.Println("  honeyloop validate [-c honeyloop.yaml]")
 	fmt.Println("  honeyloop up [-c honeyloop.yaml]")
-	fmt.Println("  honeyloop blocklist [-c honeyloop.yaml] [--format plain|nginx|json]")
+	fmt.Println("  honeyloop blocklist [-c honeyloop.yaml] [--format plain|nginx|caddy|cloudflare|crowdsec|json]")
 	fmt.Println("  honeyloop version | --version | -v")
 }
 
@@ -107,6 +109,9 @@ func runValidate(args []string) error {
 	if _, err := filter.New(cfg); err != nil {
 		return err
 	}
+	if _, err := enrich.LoadCSV(cfg.Enrich.CIDRFile); err != nil {
+		return err
+	}
 	fmt.Printf("Config valid. Active persona: %s (%d routes)\n", p.Name, len(p.Routes))
 	return nil
 }
@@ -114,7 +119,7 @@ func runValidate(args []string) error {
 func runBlocklist(args []string) error {
 	fs := flag.NewFlagSet("blocklist", flag.ContinueOnError)
 	cfgPath := fs.String("c", "honeyloop.yaml", "path to config file")
-	format := fs.String("format", "plain", "output format: plain, nginx, or json")
+	format := fs.String("format", "plain", "output format: plain, nginx, caddy, cloudflare, crowdsec, or json")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -146,12 +151,37 @@ func runBlocklist(args []string) error {
 				fmt.Printf("deny %s;\n", ip)
 			}
 		}
+	case "caddy":
+		var ips []string
+		for _, e := range entries {
+			if ip, ok := storage.CanonicalIP(e.IP); ok {
+				ips = append(ips, ip)
+			}
+		}
+		if len(ips) == 0 {
+			fmt.Println("# No blocked IPs yet")
+		} else {
+			fmt.Printf("@honeyloop_blocked {\n\tremote_ip %s\n}\nrespond @honeyloop_blocked 403\n", strings.Join(ips, " "))
+		}
+	case "cloudflare":
+		for _, e := range entries {
+			if ip, ok := storage.CanonicalIP(e.IP); ok {
+				reason := strings.NewReplacer(",", " ", "\r", " ", "\n", " ").Replace(strings.TrimSpace(e.Reason))
+				fmt.Printf("%s,Honeyloop: %s\n", ip, reason)
+			}
+		}
+	case "crowdsec":
+		for _, e := range entries {
+			if ip, ok := storage.CanonicalIP(e.IP); ok {
+				fmt.Printf("cscli decisions add --ip %s --duration 24h --reason honeyloop\n", ip)
+			}
+		}
 	case "json":
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(entries)
 	default:
-		return fmt.Errorf("unsupported format %q (use plain, nginx, or json)", *format)
+		return fmt.Errorf("unsupported format %q (use plain, nginx, caddy, cloudflare, crowdsec, or json)", *format)
 	}
 	return nil
 }
@@ -197,6 +227,10 @@ func runUp(args []string) error {
 	if err != nil {
 		return err
 	}
+	enricher, err := enrich.LoadCSV(cfg.Enrich.CIDRFile)
+	if err != nil {
+		return err
+	}
 
 	st, err := storage.Open(cfg.Storage.SQLitePath, logger)
 	if err != nil {
@@ -211,17 +245,29 @@ func runUp(args []string) error {
 	alerts := alert.NewDispatcher(cfg.Alerts, nil, logger)
 	defer alerts.Close()
 
+	cfPusher := alert.NewCloudflarePusher(cfg.Integrations.Cloudflare, nil, logger)
+	defer cfPusher.Close()
+
+	collector := metrics.New()
+
 	sessions := session.NewStore(session.DefaultMaxSessions, session.DefaultIdleTTL)
 	engine := responder.NewEngine(activePersona, cfg.LLM, nil, logger)
+	engine.SetLabyrinthEnabled(cfg.Labyrinth.Enabled)
+	engine.SetPersistentCache(st)
+
 	tarpit := responder.NewTarpit(cfg.Tarpit, cfg.Server.MaxConcurrentTarpits)
 
 	decoy := server.NewDecoyServer(cfg, activePersona, clf, sessions, engine, tarpit, st, alerts, logger)
+	decoy.SetMetrics(collector)
+	decoy.SetEnricher(enricher)
+	decoy.SetCloudflarePusher(cfPusher)
 	decoySrv := decoy.HTTPServer()
 
 	admin, err := server.NewAdminServer(cfg, st, engine, logger)
 	if err != nil {
 		return err
 	}
+	admin.SetMetrics(collector)
 	adminSrv := admin.HTTPServer()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -248,6 +294,7 @@ func runUp(args []string) error {
 			"version", Version,
 			"decoy_addr", decoySrv.Addr,
 			"persona", activePersona.Name,
+			"labyrinth_enabled", cfg.Labyrinth.Enabled,
 			"llm_enabled", cfg.LLM.Enabled,
 		)
 		if err := decoySrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

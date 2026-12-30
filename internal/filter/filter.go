@@ -265,6 +265,10 @@ var sensitivePaths = []struct {
 	{"/backup", "backup_probe"},
 	{"/config", "config_probe"},
 	{"/swagger", "api_docs_probe"},
+	{"/openapi", "api_docs_probe"},
+	{"/api-docs", "api_docs_probe"},
+	{"/auth/login", "auth_probe"},
+	{"/login", "auth_probe"},
 }
 
 var exploitPatterns = []struct {

@@ -8,7 +8,7 @@ This is the single source of agent instructions for every tool. `CLAUDE.md` and 
 
 ## 1. What this is
 
-Honeyloop is an open source, self hosted dynamic honeypot and HTTP tarpit written in Go. It runs an isolated public decoy server (`:8080`) that traps autonomous AI scanners and attackers in stateful adaptive loops, alongside a private admin server (`:9090`, bound to `127.0.0.1` by default) serving an embedded live dashboard (HTML templates + zero-dependency `fetch` polling), JSON API, and plain/Nginx/JSON IP blocklists. It ships as a single zero-CGO static Go binary and a multi-arch Docker image on GitHub Container Registry (`ghcr.io`). MIT. Stack: Go standard library (`net/http`, `embed`, `html/template`, `log/slog`), pure-Go SQLite (`modernc.org/sqlite`), and `gopkg.in/yaml.v3`.
+Honeyloop is an open source, self hosted dynamic honeypot and HTTP tarpit written in Go. It runs an isolated public decoy server (`:8080`) that traps autonomous AI scanners and attackers in stateful adaptive loops, alongside a private admin server (`:9090`, bound to `127.0.0.1` by default) serving an embedded live dashboard (HTML templates + zero-dependency `fetch` polling), JSON API, Prometheus `/metrics`, and plain/Nginx/Caddy/Cloudflare/CrowdSec/JSON IP blocklists. It ships as a single zero-CGO static Go binary and a multi-arch Docker image on GitHub Container Registry (`ghcr.io`). MIT. Stack: Go standard library (`net/http`, `embed`, `html/template`, `log/slog`), pure-Go SQLite (`modernc.org/sqlite`), and `gopkg.in/yaml.v3`.
 
 ## 2. Source of truth docs
 
@@ -53,11 +53,13 @@ HONEYLOOP_ADMIN_TOKEN="$(openssl rand -hex 24)" docker compose up --build -d
 - `internal/config/`: YAML config structs, safe defaults, random token generation (`init`), `HONEYLOOP_*` environment overrides, and validation.
 - `internal/filter/`: CIDR allowlist, forward-confirmed reverse DNS crawler verification (opt-in via `ignore_verified_crawlers`), exploit/probe signature matcher, and 3-tier classification (Tier 1 Allowlist, Tier 2 Noise, Tier 3 Active Attacker).
 - `internal/persona/`: YAML persona loader and `//go:embed` built-in personas (`saas-api`, `admin-panel`, `devops-staging`, `mcp-endpoint`).
-- `internal/session/`: bounded thread-safe in-memory LRU session store (default max 10,000 active sessions, 2h idle TTL) with per-IP hit/LLM counters and planted breadcrumb tracking.
-- `internal/responder/`: deterministic `text/template` engine, optional LLM clients (Ollama, OpenAI, Anthropic), in-memory response cache, per-IP and daily call caps, and context-aware tarpit delay/drip writer.
-- `internal/storage/`: pure-Go SQLite schema (`sessions`, `events`, `blocklist`), WAL mode setup, UTF-8 safe field truncation, canonical IP validation, async write worker, and startup + periodic retention pruning.
-- `internal/alert/`: buffered non-blocking webhook dispatcher (Slack, Discord, generic JSON) with per-IP cooldown deduplication.
-- `internal/server/`: isolated `http.Server` instances for the public decoy (`:8080`) and token-protected admin UI/API (`:9090`) with SHA-256 constant-time token comparison and CSRF checks on state-changing routes.
+- `internal/session/`: bounded thread-safe in-memory LRU session store (default max 10,000 active sessions, 2h idle TTL) with per-IP hit/LLM counters, planted breadcrumb tracking, per-session `hlk_*` canary tokens with cross-IP replay detection, and stateful fake login / synthetic JWT tracking.
+- `internal/responder/`: deterministic `text/template` engine, zero-cost infinite labyrinth generator (OpenAPI, endless pagination, recursive HTML directories), optional LLM clients (Ollama, OpenAI, Anthropic), in-memory + persistent SQLite response cache, per-IP and daily call caps, and context-aware tarpit delay/drip writer.
+- `internal/storage/`: pure-Go SQLite schema (`sessions`, `events`, `blocklist`, `llm_cache`), WAL mode setup, idempotent column migrations, UTF-8 safe field truncation, canonical IP validation, async write worker, and startup + periodic retention pruning.
+- `internal/metrics/`: zero-dependency atomic Prometheus metrics collector rendered at `/metrics` on `:9090`.
+- `internal/enrich/`: zero-network offline CSV CIDR-to-Country/ASN lookup with longest-prefix matching.
+- `internal/alert/`: buffered non-blocking webhook dispatcher (Slack, Discord, generic JSON) with per-IP cooldown deduplication, plus optional async Cloudflare Custom IP List pusher.
+- `internal/server/`: isolated `http.Server` instances for the public decoy (`:8080`) and token-protected admin UI/API/Prometheus/exporters (`:9090`) with SHA-256 constant-time token comparison and CSRF checks on state-changing routes.
 - `personas/`: built-in YAML decoy definitions and chained breadcrumbs.
 - `web/`: embedded `html/template` views and CSS with zero-dependency `fetch` live feed polling (zero Node build pipeline).
 

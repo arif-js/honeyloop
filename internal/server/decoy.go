@@ -8,11 +8,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"honeyloop/internal/alert"
 	"honeyloop/internal/config"
+	"honeyloop/internal/enrich"
 	"honeyloop/internal/filter"
+	"honeyloop/internal/metrics"
 	"honeyloop/internal/persona"
 	"honeyloop/internal/responder"
 	"honeyloop/internal/session"
@@ -34,6 +37,9 @@ type DecoyServer struct {
 	tarpit     *responder.Tarpit
 	store      *storage.Store
 	alerts     *alert.Dispatcher
+	metrics    *metrics.Collector
+	enricher   *enrich.Enricher
+	cfPusher   *alert.CloudflarePusher
 	logger     *slog.Logger
 }
 
@@ -74,6 +80,34 @@ func NewDecoyServer(
 	}
 }
 
+// SetMetrics attaches a Prometheus metrics collector.
+func (d *DecoyServer) SetMetrics(m *metrics.Collector) {
+	d.metrics = m
+	if d.tarpit != nil {
+		if m == nil {
+			d.tarpit.SetActiveHook(nil)
+		} else {
+			d.tarpit.SetActiveHook(func(delta int) {
+				if delta > 0 {
+					m.IncActiveTarpits()
+				} else if delta < 0 {
+					m.DecActiveTarpits()
+				}
+			})
+		}
+	}
+}
+
+// SetEnricher attaches an offline GeoIP/ASN CIDR enricher.
+func (d *DecoyServer) SetEnricher(e *enrich.Enricher) {
+	d.enricher = e
+}
+
+// SetCloudflarePusher attaches an optional Cloudflare Custom IP List pusher.
+func (d *DecoyServer) SetCloudflarePusher(p *alert.CloudflarePusher) {
+	d.cfPusher = p
+}
+
 // Handler returns the catch-all http.Handler for the decoy server.
 func (d *DecoyServer) Handler() http.Handler {
 	return http.HandlerFunc(d.serveDecoy)
@@ -111,7 +145,7 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	userAgent := r.UserAgent()
-	priorHits, hitBreadcrumb, llmCallsForIP, existingToken := d.sessions.Peek(clientIP, userAgent, r.URL.Path)
+	peek := d.sessions.PeekState(clientIP, userAgent, r.URL.Path)
 
 	classification := filter.Result{Tier: filter.Tier2Noise, Reason: "unfiltered"}
 	if d.classifier != nil {
@@ -122,10 +156,31 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 			r.URL.RawQuery,
 			userAgent,
 			bodySnippet,
-			priorHits,
-			hitBreadcrumb,
+			peek.PriorHits,
+			peek.HitBreadcrumb,
 		)
 	}
+
+	// Detect per-session canary token replay across path, headers, query, and bounded body.
+	var canaryOriginIP string
+	if _, originIP, found := d.sessions.DetectCanary(collectCanaryScanText(r, bodySnippet)); found {
+		canaryOriginIP = originIP
+		if classification.Tier != filter.Tier1Allowlist {
+			classification.Tier = filter.Tier3Attacker
+			classification.Reason = "canary_replay"
+			classification.Tags = append(classification.Tags, "canary_replay")
+			d.metrics.IncCanaryReplay()
+		}
+	}
+
+	isLoginTrap := isFakeLoginRequest(r.Method, r.URL.Path)
+	if isLoginTrap && classification.Tier != filter.Tier1Allowlist && classification.Tier < filter.Tier3Attacker {
+		classification.Tier = filter.Tier3Attacker
+		classification.Reason = "auth_probe"
+		classification.Tags = append(classification.Tags, "auth_probe")
+	}
+
+	d.metrics.IncRequest(int(classification.Tier))
 
 	// Tier 1 (Allowlist / verified crawler): fast bypass, never tarpitted or logged.
 	if classification.Tier == filter.Tier1Allowlist {
@@ -141,17 +196,39 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 	if classification.Tier == filter.Tier3Attacker {
 		var stayed bool
 		delayMs, stayed = d.tarpit.Wait(r.Context())
+		d.metrics.AddTarpitMs(delayMs)
 		if !stayed {
 			snap := d.sessions.Record(clientIP, userAgent, d.persona.Name, int(classification.Tier), classification.Tags, r.Method, r.URL.Path, 499, delayMs, false, nil)
-			d.recordTelemetry(snap, classification, r, bodySnippet, responder.Result{Source: responder.SourceTemplate}, 499, delayMs)
+			d.recordTelemetry(snap, classification, r, bodySnippet, responder.Result{Source: responder.SourceTemplate}, 499, delayMs, canaryOriginIP)
 			return
 		}
 	}
 
 	reqID := randomHex(6)
-	sessionToken := existingToken
-	if sessionToken == "" {
-		sessionToken = randomHex(4)
+	sessionToken := peek.Token
+	canaryToken := peek.CanaryToken
+	authenticated := peek.Authenticated
+	fakeJWT := peek.FakeJWT
+
+	// Stateful fake login trap: issue fake JWT & session cookie on login POSTs.
+	if isLoginTrap {
+		fakeJWT, sessionToken = d.sessions.MarkAuthenticated(clientIP, userAgent, d.persona.Name)
+		authenticated = true
+		if snap, ok := d.sessions.Get(clientIP, userAgent); ok && snap.CanaryToken != "" {
+			canaryToken = snap.CanaryToken
+		}
+		d.metrics.IncFakeAuthLogin()
+	}
+
+	if canaryToken == "" || sessionToken == "" {
+		// Initialize session token + canary token without double-counting RequestCount or RecentRequests.
+		tok, canary := d.sessions.EnsureSession(clientIP, userAgent, d.persona.Name, int(classification.Tier))
+		if sessionToken == "" {
+			sessionToken = tok
+		}
+		if canaryToken == "" {
+			canaryToken = canary
+		}
 	}
 
 	var knownBreadcrumbs, recentPaths []string
@@ -174,13 +251,26 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 		KnownBreadcrumbs: knownBreadcrumbs,
 		RecentPaths:      recentPaths,
 		SessionToken:     sessionToken,
+		CanaryToken:      canaryToken,
+		Authenticated:    authenticated,
+		FakeJWT:          fakeJWT,
 		RequestID:        reqID,
-		LLMCallsForIP:    llmCallsForIP,
+		LLMCallsForIP:    peek.LLMCallsForIP,
 	})
 	usedLLM := res.Source == responder.SourceLLM
+	d.metrics.IncResponseSource(string(res.Source))
 
 	for k, v := range res.Headers {
 		w.Header().Set(k, v)
+	}
+	if isLoginTrap && sessionToken != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "hl_session",
+			Value:    "ops_" + sessionToken,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		})
 	}
 	if res.ContentType != "" {
 		w.Header().Set("Content-Type", res.ContentType)
@@ -188,7 +278,9 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(res.Status)
 
 	if classification.Tier == filter.Tier3Attacker {
-		d.tarpit.WriteBody(r.Context(), w, res.Body)
+		dripMs := d.tarpit.WriteBody(r.Context(), w, res.Body)
+		delayMs += dripMs
+		d.metrics.AddTarpitMs(dripMs)
 	} else {
 		_, _ = io.WriteString(w, res.Body)
 	}
@@ -207,7 +299,7 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 		res.Breadcrumbs,
 	)
 
-	d.recordTelemetry(snap, classification, r, bodySnippet, res, res.Status, delayMs)
+	d.recordTelemetry(snap, classification, r, bodySnippet, res, res.Status, delayMs, canaryOriginIP)
 
 	d.logger.Info("decoy_hit",
 		"session_id", snap.ID,
@@ -232,8 +324,15 @@ func (d *DecoyServer) recordTelemetry(
 	res responder.Result,
 	statusCode int,
 	delayMs int64,
+	canaryOriginIP string,
 ) {
 	now := time.Now().UTC()
+	var country, asnOrg string
+	if d.enricher != nil {
+		info := d.enricher.Lookup(snap.IP)
+		country = info.Country
+		asnOrg = strings.TrimSpace(strings.TrimSpace(info.ASN + " " + info.Org))
+	}
 
 	if d.store != nil {
 		hdrs, _ := json.Marshal(r.Header)
@@ -247,6 +346,8 @@ func (d *DecoyServer) recordTelemetry(
 				RequestCount: snap.RequestCount,
 				TotalDelayMs: snap.TotalDelayMs,
 				LLMCalls:     snap.LLMCallsUsed,
+				Country:      country,
+				ASNOrg:       asnOrg,
 				Tags:         snap.AttackTags,
 				FirstSeen:    snap.FirstSeen,
 				LastSeen:     snap.LastSeen,
@@ -283,19 +384,60 @@ func (d *DecoyServer) recordTelemetry(
 		d.store.Enqueue(payload)
 	}
 
+	if classification.Tier >= filter.Tier3Attacker && d.cfPusher != nil {
+		if ip, ok := storage.CanonicalIP(snap.IP); ok {
+			d.cfPusher.Enqueue(ip, classification.Reason)
+		}
+	}
+
 	if d.alerts != nil && int(classification.Tier) >= d.cfg.Alerts.AlertOnTier {
 		d.alerts.Notify(alert.Event{
-			SessionID:  snap.ID,
-			IP:         snap.IP,
-			Tier:       int(classification.Tier),
-			Persona:    snap.Persona,
-			Method:     r.Method,
-			Path:       r.URL.Path,
-			Reason:     classification.Reason,
-			Tags:       classification.Tags,
-			HitCount:   snap.RequestCount,
-			OccurredAt: now,
+			SessionID:      snap.ID,
+			IP:             snap.IP,
+			Country:        country,
+			ASNOrg:         asnOrg,
+			CanaryOriginIP: canaryOriginIP,
+			Tier:           int(classification.Tier),
+			Persona:        snap.Persona,
+			Method:         r.Method,
+			Path:           r.URL.Path,
+			Reason:         classification.Reason,
+			Tags:           classification.Tags,
+			HitCount:       snap.RequestCount,
+			OccurredAt:     now,
 		})
+	}
+}
+
+func collectCanaryScanText(r *http.Request, body string) string {
+	var b strings.Builder
+	b.WriteString(r.URL.Path)
+	b.WriteByte(' ')
+	b.WriteString(r.URL.RawQuery)
+	b.WriteByte(' ')
+	for _, vals := range r.Header {
+		for _, v := range vals {
+			b.WriteString(v)
+			b.WriteByte(' ')
+		}
+	}
+	b.WriteString(body)
+	return b.String()
+}
+
+func isFakeLoginRequest(method, reqPath string) bool {
+	clean := strings.ToLower(strings.TrimRight(strings.TrimSpace(reqPath), "/"))
+	if clean == "/v2/internal/auth/token" {
+		return strings.EqualFold(method, http.MethodGet) || strings.EqualFold(method, http.MethodPost)
+	}
+	if !strings.EqualFold(method, http.MethodPost) {
+		return false
+	}
+	switch clean {
+	case "/login", "/admin/login", "/wp-login.php", "/api/v1/auth/login":
+		return true
+	default:
+		return false
 	}
 }
 

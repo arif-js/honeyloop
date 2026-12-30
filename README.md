@@ -11,9 +11,10 @@ Honeyloop is an open-source, self-hosted dynamic HTTP honeypot and tarpit writte
 - **Single zero-CGO static binary** with pure-Go SQLite (`modernc.org/sqlite`) and an embedded live dashboard.
 - **4 built-in decoy personas:** `saas-api`, `admin-panel`, `devops-staging`, and `mcp-endpoint`, plus custom YAML persona support.
 - **3-tier request filter:** Allowlist bypass (Tier 1), quiet background noise logging (Tier 2), and full stateful trapping, alerts, and blocklisting (Tier 3).
-- **Zero-cost default mode:** Works out of the box with stateful templates and chained breadcrumbs. Optional AI-adaptive mode supports Ollama, OpenAI, and Anthropic with response caching and hard per-IP and daily call caps.
+- **Per-session canary tokens & stateful fake logins:** Plants unique `hlk_*` canary tokens per session (instant Tier 3 escalation and cross-IP replay correlation when reused) and issues fake `hl_session` cookies and JWTs on decoy login routes to unlock deeper fake authenticated responses.
+- **Zero-cost infinite labyrinth & persistent LLM cache:** Traps crawlers and AI agents in endless OpenAPI specs, paginated JSON feeds, and recursive HTML directory listings at zero LLM cost. Optional AI-adaptive mode (Ollama, OpenAI, Anthropic) caches responses in SQLite across restarts with hard per-IP and daily call caps.
 - **Bounded context-aware tarpit:** Holds attacking scanners in configurable jittered delays or slow-drip responses without exhausting host memory or goroutines.
-- **Isolated admin dashboard (`127.0.0.1:9090`):** Token-protected live trap feed, auto-escaped session transcripts, CSRF-protected controls, and `/blocklist.txt`, `/blocklist.nginx`, and `/blocklist.json` exports.
+- **Observability, enrichment & edge exporters (`127.0.0.1:9090`):** Token-protected live dashboard, Prometheus `/metrics`, offline CSV CIDR GeoIP/ASN enrichment, optional async Cloudflare Custom IP List sync, and `/blocklist.txt`, `/blocklist.nginx`, `/blocklist.caddy`, `/blocklist.cloudflare`, `/blocklist.crowdsec`, and `/blocklist.json` exports.
 
 ## Quickstart (Local Binary)
 
@@ -55,7 +56,7 @@ The public decoy listens on `:8080`. The private admin dashboard is bound strict
 honeyloop init [-o honeyloop.yaml] [--force]
 honeyloop validate [-c honeyloop.yaml]
 honeyloop up [-c honeyloop.yaml]
-honeyloop blocklist [-c honeyloop.yaml] [--format plain|nginx|json]
+honeyloop blocklist [-c honeyloop.yaml] [--format plain|nginx|caddy|cloudflare|crowdsec|json]
 honeyloop version
 honeyloop --version
 ```

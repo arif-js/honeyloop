@@ -5,7 +5,7 @@
 </div>
 
 <div class="card" style="margin-bottom: 18px;">
-  <div><strong>Tier:</strong> <span class="badge tier-{{.Session.Tier}}">Tier {{.Session.Tier}}</span> &nbsp; <strong>Persona:</strong> {{.Session.Persona}} &nbsp; <strong>Requests:</strong> {{.Session.RequestCount}} &nbsp; <strong>Total Delay:</strong> {{.Session.TotalDelayMs}}ms</div>
+  <div><strong>Tier:</strong> <span class="badge tier-{{.Session.Tier}}">Tier {{.Session.Tier}}</span> &nbsp; <strong>Persona:</strong> {{.Session.Persona}} &nbsp; <strong>Requests:</strong> {{.Session.RequestCount}} &nbsp; <strong>Total Delay:</strong> {{.Session.TotalDelayMs}}ms{{if or .Session.Country .Session.ASNOrg}} &nbsp; <strong>Location / ASN:</strong> {{.Session.Country}}{{if and .Session.Country .Session.ASNOrg}} / {{end}}{{.Session.ASNOrg}}{{end}}</div>
   <div style="margin-top: 8px;"><strong>User-Agent:</strong> <code>{{.Session.UserAgent}}</code></div>
   <div style="margin-top: 8px;"><strong>Quick Ban Rules:</strong></div>
   <pre>iptables -A INPUT -s {{.Session.IP}} -j DROP

@@ -49,8 +49,22 @@ storage:
   sqlite_path: "./data/honeyloop.db"
   retention_days: 30
 
+labyrinth:
+  enabled: true
+
+enrich:
+  cidr_file: ""
+
 alerts:
   webhook_url: ""
   webhook_format: "auto"
   alert_on_tier: 3
   cooldown_minutes: 15
+
+integrations:
+  cloudflare:
+    enabled: false
+    account_id: ""
+    list_id: ""
+    api_token: ""
+

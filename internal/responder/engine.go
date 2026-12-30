@@ -15,10 +15,17 @@ import (
 type ResponseSource string
 
 const (
-	SourceTemplate ResponseSource = "template"
-	SourceCache    ResponseSource = "cache"
-	SourceLLM      ResponseSource = "llm"
+	SourceTemplate  ResponseSource = "template"
+	SourceLabyrinth ResponseSource = "labyrinth"
+	SourceCache     ResponseSource = "cache"
+	SourceLLM       ResponseSource = "llm"
 )
+
+// PersistentCache is an optional backing store (such as SQLite) for LLM response caching across restarts.
+type PersistentCache interface {
+	GetLLMCache(ctx context.Context, key string) (status int, contentType, body string, breadcrumbs []string, expiresAt time.Time, ok bool)
+	SetLLMCache(ctx context.Context, key string, status int, contentType, body string, breadcrumbs []string, expiresAt time.Time)
+}
 
 // RequestContext carries all inputs needed to produce a decoy response.
 type RequestContext struct {
@@ -33,6 +40,9 @@ type RequestContext struct {
 	KnownBreadcrumbs []string
 	RecentPaths      []string
 	SessionToken     string
+	CanaryToken      string
+	Authenticated    bool
+	FakeJWT          string
 	RequestID        string
 	LLMCallsForIP    int
 }
@@ -52,12 +62,15 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
-// Engine coordinates deterministic persona templates, response caching, and cost-guarded LLM fallback.
+// Engine coordinates deterministic persona templates, infinite labyrinth routes,
+// memory + SQLite response caching, and cost-guarded LLM fallback.
 type Engine struct {
-	persona  *persona.Persona
-	cfg      config.LLMConfig
-	provider LLMProvider
-	logger   *slog.Logger
+	persona          *persona.Persona
+	cfg              config.LLMConfig
+	provider         LLMProvider
+	logger           *slog.Logger
+	labyrinthEnabled bool
+	persistentCache  PersistentCache
 
 	mu         sync.Mutex
 	now        func() time.Time
@@ -75,22 +88,36 @@ func NewEngine(activePersona *persona.Persona, cfg config.LLMConfig, provider LL
 		provider = NewHTTPProvider(cfg)
 	}
 	return &Engine{
-		persona:  activePersona,
-		cfg:      cfg,
-		provider: provider,
-		logger:   logger,
-		now:      time.Now,
-		cache:    make(map[string]cacheEntry),
+		persona:          activePersona,
+		cfg:              cfg,
+		provider:         provider,
+		logger:           logger,
+		labyrinthEnabled: true,
+		now:              time.Now,
+		cache:            make(map[string]cacheEntry),
 	}
 }
 
-// Respond executes: Template Match -> Cache -> Optional Cost-Guarded LLM -> Persona Default.
+// SetLabyrinthEnabled toggles the zero-cost infinite labyrinth generator.
+func (e *Engine) SetLabyrinthEnabled(enabled bool) {
+	e.labyrinthEnabled = enabled
+}
+
+// SetPersistentCache attaches an optional persistent cache (e.g. SQLite) for LLM responses.
+func (e *Engine) SetPersistentCache(c PersistentCache) {
+	e.persistentCache = c
+}
+
+// Respond executes: Template Match -> Labyrinth -> Cache (Memory + Persistent) -> Optional Cost-Guarded LLM -> Persona Default.
 func (e *Engine) Respond(ctx context.Context, rc RequestContext) Result {
 	rendered := e.persona.Render(rc.Method, rc.Path, persona.TemplateData{
-		SessionToken: rc.SessionToken,
-		RequestID:    rc.RequestID,
-		Timestamp:    e.now().UTC().Format(time.RFC3339),
-		Host:         rc.Host,
+		SessionToken:  rc.SessionToken,
+		CanaryToken:   rc.CanaryToken,
+		Authenticated: rc.Authenticated,
+		FakeJWT:       rc.FakeJWT,
+		RequestID:     rc.RequestID,
+		Timestamp:     e.now().UTC().Format(time.RFC3339),
+		Host:          rc.Host,
 	})
 
 	// Step A: Explicit persona route always wins immediately ($0, fastest).
@@ -105,12 +132,20 @@ func (e *Engine) Respond(ctx context.Context, rc RequestContext) Result {
 		}
 	}
 
+	// Step A2: Zero-cost infinite labyrinth routes (OpenAPI, endless pagination, recursive directory).
+	if e.labyrinthEnabled {
+		if labRes, ok := TryLabyrinth(rc.Method, rc.Path, rc.Query, rc.Host, rc.CanaryToken); ok {
+			labRes.Headers = rendered.Headers
+			return labRes
+		}
+	}
+
 	// Only Tier 3 attackers with LLM enabled can reach cache / LLM generation.
 	if rc.Tier >= 3 && e.cfg.Enabled && e.provider != nil {
 		cacheKey := makeCacheKey(e.persona.Name, rc.Method, rc.Path, rc.AttackTags)
 
-		// Step B: Check response cache.
-		if cached, ok := e.getCache(cacheKey); ok {
+		// Step B: Check in-memory and persistent response cache.
+		if cached, ok := e.getCache(ctx, cacheKey); ok {
 			return Result{
 				Status:      cached.Status,
 				ContentType: cached.ContentType,
@@ -144,7 +179,7 @@ func (e *Engine) Respond(ctx context.Context, rc RequestContext) Result {
 			cancel()
 
 			if err == nil && strings.TrimSpace(out.Body) != "" {
-				e.setCache(cacheKey, out)
+				e.setCache(ctx, cacheKey, out)
 				return Result{
 					Status:      out.Status,
 					ContentType: out.ContentType,
@@ -201,31 +236,58 @@ func (e *Engine) tryConsumeQuota(ipCalls int) bool {
 	return true
 }
 
-func (e *Engine) getCache(key string) (LLMOutput, bool) {
+func (e *Engine) getCache(ctx context.Context, key string) (LLMOutput, bool) {
 	if e.cfg.CacheTTLMinutes <= 0 {
 		return LLMOutput{}, false
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	if entry, ok := e.cache[key]; ok {
+		if e.now().After(entry.expiresAt) {
+			delete(e.cache, key)
+		} else {
+			e.mu.Unlock()
+			return entry.output, true
+		}
+	}
+	e.mu.Unlock()
 
-	entry, ok := e.cache[key]
-	if !ok {
-		return LLMOutput{}, false
+	if e.persistentCache != nil {
+		status, ct, body, crumbs, exp, ok := e.persistentCache.GetLLMCache(ctx, key)
+		if ok {
+			out := LLMOutput{
+				Status:      status,
+				ContentType: ct,
+				Body:        body,
+				Breadcrumbs: crumbs,
+			}
+			if exp.IsZero() {
+				exp = e.now().Add(time.Duration(e.cfg.CacheTTLMinutes) * time.Minute)
+			}
+			e.mu.Lock()
+			e.putMemoryCacheLocked(key, out, exp)
+			e.mu.Unlock()
+			return out, true
+		}
 	}
-	if e.now().After(entry.expiresAt) {
-		delete(e.cache, key)
-		return LLMOutput{}, false
-	}
-	return entry.output, true
+
+	return LLMOutput{}, false
 }
 
-func (e *Engine) setCache(key string, out LLMOutput) {
+func (e *Engine) setCache(ctx context.Context, key string, out LLMOutput) {
 	if e.cfg.CacheTTLMinutes <= 0 {
 		return
 	}
+	expiresAt := e.now().Add(time.Duration(e.cfg.CacheTTLMinutes) * time.Minute)
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	e.putMemoryCacheLocked(key, out, expiresAt)
+	e.mu.Unlock()
 
+	if e.persistentCache != nil {
+		e.persistentCache.SetLLMCache(ctx, key, out.Status, out.ContentType, out.Body, out.Breadcrumbs, expiresAt)
+	}
+}
+
+func (e *Engine) putMemoryCacheLocked(key string, out LLMOutput, expiresAt time.Time) {
 	// Bound cache size cleanly to prevent memory bloat under random URL fuzzing.
 	if len(e.cache) >= 2000 {
 		now := e.now()
@@ -243,7 +305,7 @@ func (e *Engine) setCache(key string, out LLMOutput) {
 	}
 	e.cache[key] = cacheEntry{
 		output:    out,
-		expiresAt: e.now().Add(time.Duration(e.cfg.CacheTTLMinutes) * time.Minute),
+		expiresAt: expiresAt,
 	}
 }
 

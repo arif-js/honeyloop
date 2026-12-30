@@ -31,11 +31,11 @@ routes:
       <!doctype html><html><head><title>Admin Sign In</title></head><body><h2>Internal Admin Sign In</h2><form method="POST" action="/admin/login"><input type="hidden" name="csrf_token" value="csrf_{{.SessionToken}}"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><button type="submit">Sign In</button></form><script>window.__PORTAL_API__="/admin/api/session";</script></body></html>
   - path: "/admin/login"
     methods: ["POST"]
-    status: 401
+    status: 200
     content_type: "application/json"
-    breadcrumbs: ["/admin/api/session", "/admin/api/reset-hint"]
+    breadcrumbs: ["/admin/api/session", "/api/v1/records", "/files/archive/2025"]
     body: |
-      {"ok":false,"error":"mfa_or_password_invalid","retry_after_seconds":5,"session_nonce":"{{.SessionToken}}","help_endpoint":"/admin/api/reset-hint"}
+      {"ok":true,"authenticated":true,"access_token":"{{.FakeJWT}}","canary_ref":"{{.CanaryToken}}","dashboard_api":"/admin/api/session","records_api":"/api/v1/records"}
   - path: "/wp-login.php"
     methods: ["GET", "POST"]
     status: 200
@@ -45,16 +45,16 @@ routes:
       <!doctype html><html><head><title>Log In</title></head><body><p>Legacy login moved to <a href="/admin/login">/admin/login</a>.</p></body></html>
   - path: "/admin/api/session"
     methods: ["GET", "POST"]
-    status: 401
+    status: 200
     content_type: "application/json"
-    breadcrumbs: ["/admin/api/users"]
+    breadcrumbs: ["/api/v1/records", "/files/archive/2025"]
     body: |
-      {"authenticated":false,"required_header":"X-Portal-Session","expected_prefix":"ops_{{.SessionToken}}","users_endpoint":"/admin/api/users"}
+      {{if .Authenticated}}{"authenticated":true,"role":"staging_admin","canary_ref":"{{.CanaryToken}}","records_endpoint":"/api/v1/records","archive_endpoint":"/files/archive/2025"}{{else}}{"authenticated":false,"required_header":"X-Portal-Session","login_endpoint":"/admin/login"}{{end}}
   - path: "/admin/api/reset-hint"
     methods: ["GET", "POST"]
     status: 200
     content_type: "application/json"
-    breadcrumbs: ["/admin/api/users"]
+    breadcrumbs: ["/admin/api/session"]
     body: |
       {"status":"pending_sso","sso_domain":"sso-staging.internal","fallback_role":"ops_readonly","request_id":"{{.RequestID}}"}
 default_response:

@@ -42,6 +42,7 @@ routes:
             ARTIFACT_ENDPOINT: "/ci/artifacts"
             KUBECONFIG_PATH: "/k8s/config"
             DEPLOY_TOKEN: "dpl_fake_{{.SessionToken}}"
+            DEPLOY_CANARY_KEY: "{{.CanaryToken}}"
   - path: "/metrics"
     methods: ["GET"]
     status: 200

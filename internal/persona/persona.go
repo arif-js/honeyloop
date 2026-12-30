@@ -17,10 +17,13 @@ import (
 // TemplateData holds safe, server-generated values available to trusted persona YAML templates.
 // Attacker-controlled input is never compiled as template source.
 type TemplateData struct {
-	SessionToken string
-	RequestID    string
-	Timestamp    string
-	Host         string
+	SessionToken  string
+	CanaryToken   string
+	Authenticated bool
+	FakeJWT       string
+	RequestID     string
+	Timestamp     string
+	Host          string
 }
 
 // Route defines a single decoy HTTP route inside a persona.

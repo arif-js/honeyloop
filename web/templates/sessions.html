@@ -6,6 +6,7 @@
       <th>Session</th>
       <th>Tier</th>
       <th>IP</th>
+      <th>Location / ASN</th>
       <th>Persona</th>
       <th>Hits</th>
       <th>Delay Wasted</th>
@@ -19,6 +20,7 @@
       <td><a href="/sessions/{{.ID}}"><code>{{.ID}}</code></a></td>
       <td><span class="badge tier-{{.Tier}}">T{{.Tier}}</span></td>
       <td><code>{{.IP}}</code></td>
+      <td class="muted">{{if .Country}}{{.Country}}{{end}}{{if and .Country .ASNOrg}} / {{end}}{{if .ASNOrg}}{{.ASNOrg}}{{end}}</td>
       <td>{{.Persona}}</td>
       <td>{{.RequestCount}}</td>
       <td>{{.TotalDelayMs}}ms</td>
@@ -26,7 +28,7 @@
       <td class="muted">{{.LastSeen.Format "2006-01-02 15:04:05"}}</td>
     </tr>
     {{else}}
-    <tr><td colspan="8" class="muted">No sessions recorded yet.</td></tr>
+    <tr><td colspan="9" class="muted">No sessions recorded yet.</td></tr>
     {{end}}
   </tbody>
 </table>

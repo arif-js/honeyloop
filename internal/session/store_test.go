@@ -80,3 +80,37 @@ func TestSessionConcurrentAccess(t *testing.T) {
 		t.Fatalf("expected 10 unique sessions, got %d", store.Len())
 	}
 }
+
+func TestSessionCanaryDetectionAndEviction(t *testing.T) {
+	store := NewStore(2, time.Hour)
+	s1 := store.Record("203.0.113.11", "ua", "saas-api", 2, nil, "GET", "/.env", 200, 0, false, nil)
+	if len(s1.CanaryToken) != 20 || s1.CanaryToken[:4] != "hlk_" {
+		t.Fatalf("expected hlk_<16hex> canary token, got %q", s1.CanaryToken)
+	}
+
+	canary, origin, ok := store.DetectCanary("Authorization: Bearer " + s1.CanaryToken)
+	if !ok || canary != s1.CanaryToken || origin != "203.0.113.11" {
+		t.Fatalf("expected DetectCanary to return origin 203.0.113.11, got canary=%q origin=%q ok=%v", canary, origin, ok)
+	}
+
+	// Evict s1 by adding two more sessions.
+	store.Record("203.0.113.12", "ua", "saas-api", 2, nil, "GET", "/", 200, 0, false, nil)
+	store.Record("203.0.113.13", "ua", "saas-api", 2, nil, "GET", "/", 200, 0, false, nil)
+
+	if _, _, ok := store.DetectCanary(s1.CanaryToken); ok {
+		t.Fatalf("expected evicted session canary to be removed from index")
+	}
+}
+
+func TestSessionFakeAuthAndJWT(t *testing.T) {
+	store := NewStore(10, time.Hour)
+	jwtTok, sessTok := store.MarkAuthenticated("203.0.113.77", "ua", "saas-api")
+	if jwtTok == "" || sessTok == "" {
+		t.Fatalf("expected non-empty fake JWT and session token")
+	}
+	st := store.PeekState("203.0.113.77", "ua", "/")
+	if !st.Authenticated || st.FakeJWT != jwtTok {
+		t.Fatalf("expected authenticated state with matching JWT, got %+v", st)
+	}
+}
+

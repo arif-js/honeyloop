@@ -16,13 +16,36 @@ import (
 
 // Config holds all runtime settings for Honeyloop.
 type Config struct {
-	Server  ServerConfig  `yaml:"server"`
-	Persona PersonaConfig `yaml:"persona"`
-	Filter  FilterConfig  `yaml:"filter"`
-	Tarpit  TarpitConfig  `yaml:"tarpit"`
-	LLM     LLMConfig     `yaml:"llm"`
-	Storage StorageConfig `yaml:"storage"`
-	Alerts  AlertsConfig  `yaml:"alerts"`
+	Server       ServerConfig       `yaml:"server"`
+	Persona      PersonaConfig      `yaml:"persona"`
+	Filter       FilterConfig       `yaml:"filter"`
+	Tarpit       TarpitConfig       `yaml:"tarpit"`
+	Labyrinth    LabyrinthConfig    `yaml:"labyrinth"`
+	LLM          LLMConfig          `yaml:"llm"`
+	Storage      StorageConfig      `yaml:"storage"`
+	Alerts       AlertsConfig       `yaml:"alerts"`
+	Enrich       EnrichConfig       `yaml:"enrich"`
+	Integrations IntegrationsConfig `yaml:"integrations"`
+}
+
+type LabyrinthConfig struct {
+	Enabled bool `yaml:"enabled"`
+}
+
+type EnrichConfig struct {
+	CIDRFile string `yaml:"cidr_file"`
+}
+
+type IntegrationsConfig struct {
+	Cloudflare CloudflareConfig `yaml:"cloudflare"`
+}
+
+type CloudflareConfig struct {
+	Enabled   bool   `yaml:"enabled"`
+	AccountID string `yaml:"account_id"`
+	ListID    string `yaml:"list_id"`
+	APIToken  string `yaml:"api_token"`
+	BaseURL   string `yaml:"base_url"`
 }
 
 type ServerConfig struct {
@@ -106,6 +129,9 @@ func Default() *Config {
 			MaxDelayMs:      5000,
 			DripBytesPerSec: 0,
 		},
+		Labyrinth: LabyrinthConfig{
+			Enabled: true,
+		},
 		LLM: LLMConfig{
 			Enabled:         false,
 			Provider:        "ollama",
@@ -126,6 +152,14 @@ func Default() *Config {
 			WebhookFormat:   "auto",
 			AlertOnTier:     3,
 			CooldownMinutes: 15,
+		},
+		Enrich: EnrichConfig{
+			CIDRFile: "",
+		},
+		Integrations: IntegrationsConfig{
+			Cloudflare: CloudflareConfig{
+				Enabled: false,
+			},
 		},
 	}
 }
@@ -299,6 +333,18 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("alerts.cooldown_minutes must be >= 0"))
 	}
 
+	if c.Integrations.Cloudflare.Enabled {
+		if strings.TrimSpace(c.Integrations.Cloudflare.AccountID) == "" {
+			errs = append(errs, errors.New("integrations.cloudflare.account_id is required when enabled"))
+		}
+		if strings.TrimSpace(c.Integrations.Cloudflare.ListID) == "" {
+			errs = append(errs, errors.New("integrations.cloudflare.list_id is required when enabled"))
+		}
+		if strings.TrimSpace(c.Integrations.Cloudflare.APIToken) == "" {
+			errs = append(errs, errors.New("integrations.cloudflare.api_token is required when enabled"))
+		}
+	}
+
 	return errors.Join(errs...)
 }
 
@@ -355,6 +401,13 @@ func applyEnv(cfg *Config) error {
 		}
 		cfg.Tarpit.Enabled = b
 	}
+	if v, ok := os.LookupEnv("HONEYLOOP_LABYRINTH_ENABLED"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("HONEYLOOP_LABYRINTH_ENABLED: %w", err)
+		}
+		cfg.Labyrinth.Enabled = b
+	}
 	if v, ok := os.LookupEnv("HONEYLOOP_LLM_ENABLED"); ok && v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {
@@ -379,6 +432,25 @@ func applyEnv(cfg *Config) error {
 	}
 	if v, ok := os.LookupEnv("HONEYLOOP_ALERTS_WEBHOOK_URL"); ok && v != "" {
 		cfg.Alerts.WebhookURL = v
+	}
+	if v, ok := os.LookupEnv("HONEYLOOP_ENRICH_CIDR_FILE"); ok && v != "" {
+		cfg.Enrich.CIDRFile = v
+	}
+	if v, ok := os.LookupEnv("HONEYLOOP_INTEGRATIONS_CLOUDFLARE_ENABLED"); ok && v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("HONEYLOOP_INTEGRATIONS_CLOUDFLARE_ENABLED: %w", err)
+		}
+		cfg.Integrations.Cloudflare.Enabled = b
+	}
+	if v, ok := os.LookupEnv("HONEYLOOP_INTEGRATIONS_CLOUDFLARE_ACCOUNT_ID"); ok && v != "" {
+		cfg.Integrations.Cloudflare.AccountID = v
+	}
+	if v, ok := os.LookupEnv("HONEYLOOP_INTEGRATIONS_CLOUDFLARE_LIST_ID"); ok && v != "" {
+		cfg.Integrations.Cloudflare.ListID = v
+	}
+	if v, ok := os.LookupEnv("HONEYLOOP_INTEGRATIONS_CLOUDFLARE_API_TOKEN"); ok && v != "" {
+		cfg.Integrations.Cloudflare.APIToken = v
 	}
 	return nil
 }

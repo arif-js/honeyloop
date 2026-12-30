@@ -4,7 +4,10 @@ import (
 	"container/list"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +19,8 @@ const (
 	maxRecentRequests  = 5
 )
 
+var canaryPattern = regexp.MustCompile(`hlk_[0-9a-f]{16}`)
+
 // RequestSummary keeps a compact rolling history for session context and optional LLM prompts.
 type RequestSummary struct {
 	Timestamp time.Time
@@ -24,10 +29,13 @@ type RequestSummary struct {
 	Status    int
 }
 
-// Session tracks per-attacker state, planted breadcrumbs, and resource counters.
+// Session tracks per-attacker state, planted breadcrumbs, canary tokens, fake auth, and resource counters.
 type Session struct {
 	ID             string
 	Token          string
+	CanaryToken    string
+	Authenticated  bool
+	FakeJWT        string
 	Key            string
 	IP             string
 	UserAgent      string
@@ -47,6 +55,9 @@ type Session struct {
 type Snapshot struct {
 	ID             string
 	Token          string
+	CanaryToken    string
+	Authenticated  bool
+	FakeJWT        string
 	IP             string
 	UserAgent      string
 	Persona        string
@@ -61,12 +72,23 @@ type Snapshot struct {
 	RecentRequests []RequestSummary
 }
 
+// PeekResult summarizes existing per-IP and session state before handling a request.
+type PeekResult struct {
+	PriorHits     int
+	HitBreadcrumb bool
+	LLMCallsForIP int
+	Token         string
+	CanaryToken   string
+	Authenticated bool
+	FakeJWT       string
+}
+
 type ipRecord struct {
-	ip           string
-	hits         int
-	llmCalls     int
-	lastSeen     time.Time
-	breadcrumbs  map[string]struct{}
+	ip          string
+	hits        int
+	llmCalls    int
+	lastSeen    time.Time
+	breadcrumbs map[string]struct{}
 }
 
 // Store is a bounded, thread-safe LRU store of active attacker sessions and per-IP counters.
@@ -81,6 +103,7 @@ type Store struct {
 	lru         *list.List
 	ipItems     map[string]*list.Element
 	ipLRU       *list.List
+	canaryIndex map[string]string // canaryToken -> originIP
 }
 
 // NewStore creates a bounded LRU session store.
@@ -99,12 +122,19 @@ func NewStore(maxSessions int, idleTTL time.Duration) *Store {
 		lru:         list.New(),
 		ipItems:     make(map[string]*list.Element),
 		ipLRU:       list.New(),
+		canaryIndex: make(map[string]string),
 	}
 }
 
 // Peek returns per-IP prior hit count, whether reqPath matches a planted breadcrumb for this IP,
 // per-IP LLM call count, and existing session token.
 func (s *Store) Peek(ip, userAgent, reqPath string) (priorHits int, hitBreadcrumb bool, llmCallsForIP int, token string) {
+	st := s.PeekState(ip, userAgent, reqPath)
+	return st.PriorHits, st.HitBreadcrumb, st.LLMCallsForIP, st.Token
+}
+
+// PeekState returns full pre-request session and per-IP state.
+func (s *Store) PeekState(ip, userAgent, reqPath string) PeekResult {
 	key := makeKey(ip, userAgent)
 	cleanPath := normalizePath(reqPath)
 	now := s.now()
@@ -112,14 +142,15 @@ func (s *Store) Peek(ip, userAgent, reqPath string) (priorHits int, hitBreadcrum
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	var out PeekResult
 	if ipEl, ok := s.ipItems[ip]; ok {
 		rec := ipEl.Value.(*ipRecord)
 		if now.Sub(rec.lastSeen) > s.idleTTL {
 			s.removeIPElement(ipEl)
 		} else {
-			priorHits = rec.hits
-			llmCallsForIP = rec.llmCalls
-			_, hitBreadcrumb = rec.breadcrumbs[cleanPath]
+			out.PriorHits = rec.hits
+			out.LLMCallsForIP = rec.llmCalls
+			_, out.HitBreadcrumb = rec.breadcrumbs[cleanPath]
 		}
 	}
 
@@ -128,14 +159,86 @@ func (s *Store) Peek(ip, userAgent, reqPath string) (priorHits int, hitBreadcrum
 		if now.Sub(sess.LastSeen) > s.idleTTL {
 			s.removeElement(el)
 		} else {
-			token = sess.Token
-			if !hitBreadcrumb {
-				_, hitBreadcrumb = sess.Breadcrumbs[cleanPath]
+			out.Token = sess.Token
+			out.CanaryToken = sess.CanaryToken
+			out.Authenticated = sess.Authenticated
+			out.FakeJWT = sess.FakeJWT
+			if !out.HitBreadcrumb {
+				_, out.HitBreadcrumb = sess.Breadcrumbs[cleanPath]
 			}
 		}
 	}
 
-	return priorHits, hitBreadcrumb, llmCallsForIP, token
+	return out
+}
+
+// DetectCanary scans untrusted text (headers, query, body) for any active per-session canary token.
+func (s *Store) DetectCanary(text string) (canary string, originIP string, found bool) {
+	if !strings.Contains(text, "hlk_") {
+		return "", "", false
+	}
+	matches := canaryPattern.FindAllString(text, 8)
+	if len(matches) == 0 {
+		return "", "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range matches {
+		if ip, ok := s.canaryIndex[m]; ok {
+			return m, ip, true
+		}
+	}
+	return "", "", false
+}
+
+// EnsureSession guarantees an active session exists for ip+userAgent so the very first
+// response can plant a trackable session token and canary token without double-counting hits.
+func (s *Store) EnsureSession(ip, userAgent, personaName string, tier int) (token, canaryToken string) {
+	key := makeKey(ip, userAgent)
+	now := s.now().UTC()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if el, ok := s.items[key]; ok {
+		existing := el.Value.(*Session)
+		if now.Sub(existing.LastSeen) > s.idleTTL {
+			s.removeElement(el)
+		} else {
+			return existing.Token, existing.CanaryToken
+		}
+	}
+	sess := s.newSessionLocked(key, ip, userAgent, personaName, tier, now)
+	return sess.Token, sess.CanaryToken
+}
+
+// MarkAuthenticated marks the session for ip+userAgent as having completed a fake login,
+// generating and returning a deterministic decoy JWT and session token.
+func (s *Store) MarkAuthenticated(ip, userAgent, personaName string) (fakeJWT string, sessionToken string) {
+	key := makeKey(ip, userAgent)
+	now := s.now().UTC()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var sess *Session
+	if el, ok := s.items[key]; ok {
+		existing := el.Value.(*Session)
+		if now.Sub(existing.LastSeen) > s.idleTTL {
+			s.removeElement(el)
+		} else {
+			s.lru.MoveToFront(el)
+			sess = existing
+		}
+	}
+	if sess == nil {
+		sess = s.newSessionLocked(key, ip, userAgent, personaName, 3, now)
+	}
+	sess.Authenticated = true
+	if sess.FakeJWT == "" {
+		sess.FakeJWT = BuildFakeJWT(sess.ID, ip, now)
+	}
+	return sess.FakeJWT, sess.Token
 }
 
 // Record updates or creates a session and per-IP counters, returning an immutable snapshot.
@@ -190,22 +293,7 @@ func (s *Store) Record(ip, userAgent, personaName string, tier int, tags []strin
 	}
 
 	if sess == nil {
-		sess = &Session{
-			ID:          randomHex(8),
-			Token:       randomHex(4),
-			Key:         key,
-			IP:          ip,
-			UserAgent:   userAgent,
-			Persona:     personaName,
-			Tier:        tier,
-			FirstSeen:   now,
-			LastSeen:    now,
-			AttackTags:  make(map[string]struct{}),
-			Breadcrumbs: make(map[string]struct{}),
-		}
-		el := s.lru.PushFront(sess)
-		s.items[key] = el
-		s.evictIfNeeded()
+		sess = s.newSessionLocked(key, ip, userAgent, personaName, tier, now)
 	}
 
 	if tier > sess.Tier {
@@ -239,6 +327,29 @@ func (s *Store) Record(ip, userAgent, personaName string, tier int, tags []strin
 	}
 
 	return snapshotOf(sess)
+}
+
+func (s *Store) newSessionLocked(key, ip, userAgent, personaName string, tier int, now time.Time) *Session {
+	canary := "hlk_" + randomHex(8)
+	sess := &Session{
+		ID:          randomHex(8),
+		Token:       randomHex(4),
+		CanaryToken: canary,
+		Key:         key,
+		IP:          ip,
+		UserAgent:   userAgent,
+		Persona:     personaName,
+		Tier:        tier,
+		FirstSeen:   now,
+		LastSeen:    now,
+		AttackTags:  make(map[string]struct{}),
+		Breadcrumbs: make(map[string]struct{}),
+	}
+	el := s.lru.PushFront(sess)
+	s.items[key] = el
+	s.canaryIndex[canary] = ip
+	s.evictIfNeeded()
+	return sess
 }
 
 // Get returns a snapshot of the session for ip + userAgent if active.
@@ -289,6 +400,9 @@ func (s *Store) evictIPIfNeeded() {
 func (s *Store) removeElement(el *list.Element) {
 	sess := el.Value.(*Session)
 	delete(s.items, sess.Key)
+	if sess.CanaryToken != "" {
+		delete(s.canaryIndex, sess.CanaryToken)
+	}
 	s.lru.Remove(el)
 }
 
@@ -313,6 +427,9 @@ func snapshotOf(sess *Session) Snapshot {
 	return Snapshot{
 		ID:             sess.ID,
 		Token:          sess.Token,
+		CanaryToken:    sess.CanaryToken,
+		Authenticated:  sess.Authenticated,
+		FakeJWT:        sess.FakeJWT,
 		IP:             sess.IP,
 		UserAgent:      sess.UserAgent,
 		Persona:        sess.Persona,
@@ -326,6 +443,26 @@ func snapshotOf(sess *Session) Snapshot {
 		Breadcrumbs:    crumbs,
 		RecentRequests: recent,
 	}
+}
+
+// BuildFakeJWT generates a realistic-looking synthetic decoy JWT for fake login traps.
+func BuildFakeJWT(sessionID, ip string, now time.Time) string {
+	hdrJSON, _ := json.Marshal(map[string]string{
+		"alg": "HS256",
+		"typ": "JWT",
+	})
+	payJSON, _ := json.Marshal(map[string]any{
+		"sub":  "ops-staging",
+		"sid":  sessionID,
+		"role": "staging_admin",
+		"iat":  now.Unix(),
+		"exp":  now.Add(24 * time.Hour).Unix(),
+	})
+	h := base64.RawURLEncoding.EncodeToString(hdrJSON)
+	p := base64.RawURLEncoding.EncodeToString(payJSON)
+	sum := sha256.Sum256([]byte(h + "." + p + "." + ip))
+	sig := base64.RawURLEncoding.EncodeToString(sum[:24])
+	return h + "." + p + "." + sig
 }
 
 func makeKey(ip, ua string) string {

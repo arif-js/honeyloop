@@ -17,16 +17,19 @@ import (
 
 // Event describes a confirmed decoy hit eligible for webhook notification.
 type Event struct {
-	SessionID  string    `json:"session_id"`
-	IP         string    `json:"ip"`
-	Tier       int       `json:"tier"`
-	Persona    string    `json:"persona"`
-	Method     string    `json:"method"`
-	Path       string    `json:"path"`
-	Reason     string    `json:"reason"`
-	Tags       []string  `json:"tags"`
-	HitCount   int       `json:"hit_count"`
-	OccurredAt time.Time `json:"occurred_at"`
+	SessionID      string    `json:"session_id"`
+	IP             string    `json:"ip"`
+	Country        string    `json:"country,omitempty"`
+	ASNOrg         string    `json:"asn_org,omitempty"`
+	CanaryOriginIP string    `json:"canary_origin_ip,omitempty"`
+	Tier           int       `json:"tier"`
+	Persona        string    `json:"persona"`
+	Method         string    `json:"method"`
+	Path           string    `json:"path"`
+	Reason         string    `json:"reason"`
+	Tags           []string  `json:"tags"`
+	HitCount       int       `json:"hit_count"`
+	OccurredAt     time.Time `json:"occurred_at"`
 }
 
 // Dispatcher sends non-blocking webhook alerts with per-IP cooldown deduplication.
@@ -157,11 +160,37 @@ func FormatPayload(format string, ev Event) ([]byte, error) {
 	if tags == "" {
 		tags = ev.Reason
 	}
-	summary := fmt.Sprintf("Honeyloop Tier %d alert: %s probed %s %s (persona: %s, tags: %s). Block: iptables -A INPUT -s %s -j DROP",
-		ev.Tier, ev.IP, ev.Method, ev.Path, ev.Persona, tags, ev.IP)
+	geoParts := make([]string, 0, 2)
+	if ev.Country != "" {
+		geoParts = append(geoParts, ev.Country)
+	}
+	if ev.ASNOrg != "" {
+		geoParts = append(geoParts, ev.ASNOrg)
+	}
+	geoStr := strings.Join(geoParts, " / ")
+
+	extra := ""
+	if geoStr != "" {
+		extra += fmt.Sprintf(" [%s]", geoStr)
+	}
+	if ev.CanaryOriginIP != "" {
+		extra += fmt.Sprintf(" [canary origin: %s]", ev.CanaryOriginIP)
+	}
+
+	summary := fmt.Sprintf("Honeyloop Tier %d alert: %s%s probed %s %s (persona: %s, tags: %s). Block: iptables -A INPUT -s %s -j DROP",
+		ev.Tier, ev.IP, extra, ev.Method, ev.Path, ev.Persona, tags, ev.IP)
 
 	switch format {
 	case "slack":
+		slackText := fmt.Sprintf("*Honeyloop Tier %d Trap Triggered*\n*IP:* `%s`\n*Request:* `%s %s`\n*Persona:* `%s`\n*Tags:* `%s`",
+			ev.Tier, ev.IP, ev.Method, ev.Path, ev.Persona, tags)
+		if geoStr != "" {
+			slackText += fmt.Sprintf("\n*Location/ASN:* `%s`", geoStr)
+		}
+		if ev.CanaryOriginIP != "" {
+			slackText += fmt.Sprintf("\n*Canary Origin IP:* `%s`", ev.CanaryOriginIP)
+		}
+		slackText += fmt.Sprintf("\n*Nginx:* `deny %s;`", ev.IP)
 		return json.Marshal(map[string]any{
 			"text": summary,
 			"blocks": []map[string]any{
@@ -169,25 +198,31 @@ func FormatPayload(format string, ev Event) ([]byte, error) {
 					"type": "section",
 					"text": map[string]string{
 						"type": "mrkdwn",
-						"text": fmt.Sprintf("*Honeyloop Tier %d Trap Triggered*\n*IP:* `%s`\n*Request:* `%s %s`\n*Persona:* `%s`\n*Tags:* `%s`\n*Nginx:* `deny %s;`",
-							ev.Tier, ev.IP, ev.Method, ev.Path, ev.Persona, tags, ev.IP),
+						"text": slackText,
 					},
 				},
 			},
 		})
 	case "discord":
+		fields := []map[string]any{
+			{"name": "Attacker IP", "value": ev.IP, "inline": true},
+			{"name": "Request", "value": ev.Method + " " + ev.Path, "inline": true},
+			{"name": "Persona", "value": ev.Persona, "inline": true},
+			{"name": "Tags", "value": tags, "inline": false},
+		}
+		if geoStr != "" {
+			fields = append(fields, map[string]any{"name": "Location / ASN", "value": geoStr, "inline": true})
+		}
+		if ev.CanaryOriginIP != "" {
+			fields = append(fields, map[string]any{"name": "Canary Origin IP", "value": ev.CanaryOriginIP, "inline": true})
+		}
 		return json.Marshal(map[string]any{
 			"content": summary,
 			"embeds": []map[string]any{
 				{
-					"title": fmt.Sprintf("Honeyloop Tier %d Trap Triggered", ev.Tier),
-					"color": 15158332,
-					"fields": []map[string]any{
-						{"name": "Attacker IP", "value": ev.IP, "inline": true},
-						{"name": "Request", "value": ev.Method + " " + ev.Path, "inline": true},
-						{"name": "Persona", "value": ev.Persona, "inline": true},
-						{"name": "Tags", "value": tags, "inline": false},
-					},
+					"title":  fmt.Sprintf("Honeyloop Tier %d Trap Triggered", ev.Tier),
+					"color":  15158332,
+					"fields": fields,
 				},
 			},
 		})

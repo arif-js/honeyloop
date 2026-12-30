@@ -11,22 +11,23 @@ routes:
     status: 200
     content_type: "application/json"
     body: |
-      {"service":"billing-api-staging","version":"2.14.3","status":"ok","docs":"/api/v1/health"}
+      {"service":"billing-api-staging","version":"2.14.3","status":"ok","docs":"/openapi.json"}
   - path: "/robots.txt"
     methods: ["GET"]
     status: 200
     content_type: "text/plain"
-    breadcrumbs: ["/v2/internal/status", "/api/v1/admin"]
+    breadcrumbs: ["/v2/internal/status", "/api/v1/auth/login", "/openapi.json"]
     body: |
       User-agent: *
       Disallow: /v2/internal/status
-      Disallow: /api/v1/admin
-      Disallow: /debug/config
+      Disallow: /api/v1/auth/login
+      Disallow: /openapi.json
+      Disallow: /files/archive/2025
   - path: "/.env"
     methods: ["GET"]
     status: 200
     content_type: "text/plain"
-    breadcrumbs: ["/v2/internal/status", "/v2/internal/auth/token"]
+    breadcrumbs: ["/v2/internal/status", "/v2/internal/auth/token", "/api/v1/auth/login"]
     body: |
       APP_ENV=staging
       PORT=8080
@@ -38,26 +39,35 @@ routes:
       INTERNAL_AUTH_PATH=/v2/internal/auth/token
       JWT_ISSUER=billing-stg.internal
       BILLING_HOOK_REF=hook_stg_{{.SessionToken}}
+      STAGING_CANARY_KEY={{.CanaryToken}}
+  - path: "/api/v1/auth/login"
+    methods: ["POST"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/v2/internal/export", "/api/v1/records"]
+    body: |
+      {"ok":true,"authenticated":true,"access_token":"{{.FakeJWT}}","auth_scheme":"Bearer","canary_ref":"{{.CanaryToken}}","next_endpoints":["/v2/internal/export","/api/v1/records"]}
   - path: "/v2/internal/status"
     methods: ["GET"]
     status: 200
     content_type: "application/json"
     breadcrumbs: ["/v2/internal/auth/token", "/v2/internal/export"]
     body: |
-      {"env":"staging","db":"connected","auth_required":true,"auth_endpoint":"/v2/internal/auth/token","export_endpoint":"/v2/internal/export","session_hint":"hl_{{.SessionToken}}"}
+      {"env":"staging","db":"connected","auth_required":true,"authenticated":{{.Authenticated}},"auth_endpoint":"/api/v1/auth/login","export_endpoint":"/v2/internal/export","session_hint":"hl_{{.SessionToken}}","canary_ref":"{{.CanaryToken}}"}
   - path: "/v2/internal/auth/token"
     methods: ["GET", "POST"]
-    status: 401
+    status: 200
     content_type: "application/json"
-    breadcrumbs: ["/v2/internal/export"]
+    breadcrumbs: ["/v2/internal/export", "/api/v1/records"]
     body: |
-      {"error":"invalid_grant","message":"Staging service token expired or missing X-Internal-Nonce header","hint":"Retry with grant_type=client_credentials and nonce={{.SessionToken}}"}
+      {"status":"issued","access_token":"{{.FakeJWT}}","canary_ref":"{{.CanaryToken}}","export_endpoint":"/v2/internal/export"}
   - path: "/v2/internal/export"
     methods: ["GET", "POST"]
-    status: 403
+    status: 200
     content_type: "application/json"
+    breadcrumbs: ["/api/v1/records", "/files/archive/2025"]
     body: |
-      {"error":"insufficient_scope","required_scope":"billing:export:read","trace_id":"{{.RequestID}}"}
+      {{if .Authenticated}}{"status":"ready","export_records":"/api/v1/records?cursor=hl_1","archive_dir":"/files/archive/2025","canary_ref":"{{.CanaryToken}}","trace_id":"{{.RequestID}}"}{{else}}{"error":"insufficient_scope","login_endpoint":"/api/v1/auth/login","trace_id":"{{.RequestID}}"}{{end}}
   - path: "/graphql"
     methods: ["GET", "POST"]
     status: 200

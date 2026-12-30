@@ -34,6 +34,8 @@ type SessionRecord struct {
 	RequestCount int       `json:"request_count"`
 	TotalDelayMs int64     `json:"total_delay_ms"`
 	LLMCalls     int       `json:"llm_calls"`
+	Country      string    `json:"country,omitempty"`
+	ASNOrg       string    `json:"asn_org,omitempty"`
 	Tags         []string  `json:"tags"`
 	FirstSeen    time.Time `json:"first_seen"`
 	LastSeen     time.Time `json:"last_seen"`
@@ -158,6 +160,8 @@ func configureAndMigrate(db *sql.DB) error {
 		request_count INTEGER NOT NULL DEFAULT 1,
 		total_delay_ms INTEGER NOT NULL DEFAULT 0,
 		llm_calls INTEGER NOT NULL DEFAULT 0,
+		country TEXT NOT NULL DEFAULT '',
+		asn_org TEXT NOT NULL DEFAULT '',
 		tags_json TEXT NOT NULL DEFAULT '[]',
 		first_seen TEXT NOT NULL,
 		last_seen TEXT NOT NULL
@@ -192,11 +196,71 @@ func configureAndMigrate(db *sql.DB) error {
 		expires_at TEXT NOT NULL
 	);
 	CREATE INDEX IF NOT EXISTS idx_blocklist_expires ON blocklist(expires_at);
+
+	CREATE TABLE IF NOT EXISTS llm_cache (
+		cache_key TEXT PRIMARY KEY,
+		status INTEGER NOT NULL,
+		content_type TEXT NOT NULL,
+		body TEXT NOT NULL,
+		breadcrumbs_json TEXT NOT NULL DEFAULT '[]',
+		expires_at TEXT NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_llm_cache_expires ON llm_cache(expires_at);
 	`
 	if _, err := db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate sqlite schema: %w", err)
 	}
+
+	// Idempotent migrations for existing v1.0.0 SQLite databases missing country/asn_org columns.
+	_, _ = db.Exec(`ALTER TABLE sessions ADD COLUMN country TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE sessions ADD COLUMN asn_org TEXT NOT NULL DEFAULT ''`)
 	return nil
+}
+
+// GetLLMCache retrieves a non-expired persistent LLM decoy response by cache key.
+func (s *Store) GetLLMCache(ctx context.Context, key string) (status int, contentType, body string, breadcrumbs []string, expiresAt time.Time, ok bool) {
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	var crumbsRaw, expRaw string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT status, content_type, body, breadcrumbs_json, expires_at
+		FROM llm_cache
+		WHERE cache_key = ? AND expires_at > ?
+	`, key, nowStr).Scan(&status, &contentType, &body, &crumbsRaw, &expRaw)
+	if err != nil {
+		return 0, "", "", nil, time.Time{}, false
+	}
+	_ = json.Unmarshal([]byte(crumbsRaw), &breadcrumbs)
+	expiresAt, _ = time.Parse(time.RFC3339Nano, expRaw)
+	return status, contentType, body, breadcrumbs, expiresAt, true
+}
+
+// SetLLMCache persists an LLM decoy response in SQLite for cross-restart reuse.
+// Uses an independent bounded write context so a dropped scanner connection never aborts caching a paid LLM response.
+func (s *Store) SetLLMCache(_ context.Context, key string, status int, contentType, body string, breadcrumbs []string, expiresAt time.Time) {
+	writeCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	crumbsJSON, _ := json.Marshal(breadcrumbs)
+	_, err := s.db.ExecContext(writeCtx, `
+		INSERT INTO llm_cache (cache_key, status, content_type, body, breadcrumbs_json, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(cache_key) DO UPDATE SET
+			status = excluded.status,
+			content_type = excluded.content_type,
+			body = excluded.body,
+			breadcrumbs_json = excluded.breadcrumbs_json,
+			expires_at = excluded.expires_at
+	`,
+		truncateUTF8(key, 256),
+		status,
+		truncateUTF8(contentType, 128),
+		truncateUTF8(body, maxBodyRunes),
+		string(crumbsJSON),
+		expiresAt.UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		s.logger.Warn("llm_cache_write_failed", "error", err)
+	}
 }
 
 // Enqueue queues a write payload without blocking HTTP request handlers.
@@ -233,13 +297,15 @@ func (s *Store) persist(ctx context.Context, p WritePayload) error {
 
 	tagsJSON, _ := json.Marshal(p.Session.Tags)
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO sessions (id, ip, user_agent, persona, tier, request_count, total_delay_ms, llm_calls, tags_json, first_seen, last_seen)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO sessions (id, ip, user_agent, persona, tier, request_count, total_delay_ms, llm_calls, country, asn_org, tags_json, first_seen, last_seen)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			tier = MAX(sessions.tier, excluded.tier),
 			request_count = excluded.request_count,
 			total_delay_ms = excluded.total_delay_ms,
 			llm_calls = excluded.llm_calls,
+			country = CASE WHEN excluded.country != '' THEN excluded.country ELSE sessions.country END,
+			asn_org = CASE WHEN excluded.asn_org != '' THEN excluded.asn_org ELSE sessions.asn_org END,
 			tags_json = excluded.tags_json,
 			last_seen = excluded.last_seen
 	`,
@@ -251,6 +317,8 @@ func (s *Store) persist(ctx context.Context, p WritePayload) error {
 		p.Session.RequestCount,
 		p.Session.TotalDelayMs,
 		p.Session.LLMCalls,
+		truncateUTF8(p.Session.Country, 16),
+		truncateUTF8(p.Session.ASNOrg, 128),
 		string(tagsJSON),
 		p.Session.FirstSeen.UTC().Format(time.RFC3339Nano),
 		p.Session.LastSeen.UTC().Format(time.RFC3339Nano),
@@ -323,7 +391,7 @@ func (s *Store) ListSessions(ctx context.Context, limit int) ([]SessionRecord, e
 		limit = 50
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, ip, user_agent, persona, tier, request_count, total_delay_ms, llm_calls, tags_json, first_seen, last_seen
+		SELECT id, ip, user_agent, persona, tier, request_count, total_delay_ms, llm_calls, country, asn_org, tags_json, first_seen, last_seen
 		FROM sessions
 		ORDER BY last_seen DESC
 		LIMIT ?
@@ -333,11 +401,11 @@ func (s *Store) ListSessions(ctx context.Context, limit int) ([]SessionRecord, e
 	}
 	defer rows.Close()
 
-	var out []SessionRecord
+	out := make([]SessionRecord, 0)
 	for rows.Next() {
 		var r SessionRecord
 		var tagsRaw, firstRaw, lastRaw string
-		if err := rows.Scan(&r.ID, &r.IP, &r.UserAgent, &r.Persona, &r.Tier, &r.RequestCount, &r.TotalDelayMs, &r.LLMCalls, &tagsRaw, &firstRaw, &lastRaw); err != nil {
+		if err := rows.Scan(&r.ID, &r.IP, &r.UserAgent, &r.Persona, &r.Tier, &r.RequestCount, &r.TotalDelayMs, &r.LLMCalls, &r.Country, &r.ASNOrg, &tagsRaw, &firstRaw, &lastRaw); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(tagsRaw), &r.Tags)
@@ -353,9 +421,9 @@ func (s *Store) GetSession(ctx context.Context, id string) (SessionRecord, error
 	var r SessionRecord
 	var tagsRaw, firstRaw, lastRaw string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, ip, user_agent, persona, tier, request_count, total_delay_ms, llm_calls, tags_json, first_seen, last_seen
+		SELECT id, ip, user_agent, persona, tier, request_count, total_delay_ms, llm_calls, country, asn_org, tags_json, first_seen, last_seen
 		FROM sessions WHERE id = ?
-	`, id).Scan(&r.ID, &r.IP, &r.UserAgent, &r.Persona, &r.Tier, &r.RequestCount, &r.TotalDelayMs, &r.LLMCalls, &tagsRaw, &firstRaw, &lastRaw)
+	`, id).Scan(&r.ID, &r.IP, &r.UserAgent, &r.Persona, &r.Tier, &r.RequestCount, &r.TotalDelayMs, &r.LLMCalls, &r.Country, &r.ASNOrg, &tagsRaw, &firstRaw, &lastRaw)
 	if err != nil {
 		return SessionRecord{}, err
 	}
@@ -405,7 +473,7 @@ func (s *Store) ListRecentEvents(ctx context.Context, limit int) ([]EventRecord,
 }
 
 func scanEvents(rows *sql.Rows) ([]EventRecord, error) {
-	var out []EventRecord
+	out := make([]EventRecord, 0)
 	for rows.Next() {
 		var e EventRecord
 		var tsRaw string
@@ -432,7 +500,7 @@ func (s *Store) ListBlocklist(ctx context.Context) ([]BlocklistEntry, error) {
 	}
 	defer rows.Close()
 
-	var out []BlocklistEntry
+	out := make([]BlocklistEntry, 0)
 	for rows.Next() {
 		var b BlocklistEntry
 		var firstRaw, lastRaw, expRaw string
@@ -455,7 +523,7 @@ func (s *Store) RemoveBlocklistIP(ctx context.Context, ip string) error {
 
 // Stats returns aggregate metrics for the admin overview dashboard.
 func (s *Store) Stats(ctx context.Context) (OverviewStats, error) {
-	var st OverviewStats
+	st := OverviewStats{TopPaths: make([]PathCount, 0)}
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN tier >= 3 THEN 1 ELSE 0 END), 0), COALESCE(SUM(total_delay_ms), 0) FROM sessions`).
 		Scan(&st.TotalSessions, &st.Tier3Sessions, &st.TotalDelayMs); err != nil {
 		return OverviewStats{}, err
@@ -489,8 +557,8 @@ func (s *Store) Stats(ctx context.Context) (OverviewStats, error) {
 	return st, rows.Err()
 }
 
-// Prune deletes sessions, events, and expired blocklist rows older than retentionDays
-// and runs a WAL truncate checkpoint to keep disk usage bounded.
+// Prune deletes sessions, events, expired blocklist rows, and expired llm_cache rows
+// older than retentionDays and runs a WAL truncate checkpoint to keep disk usage bounded.
 func (s *Store) Prune(ctx context.Context, retentionDays int) error {
 	if retentionDays < 1 {
 		return nil
@@ -504,6 +572,9 @@ func (s *Store) Prune(ctx context.Context, retentionDays int) error {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM blocklist WHERE expires_at <= ?`, nowStr); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM llm_cache WHERE expires_at <= ?`, nowStr); err != nil {
 		return err
 	}
 	_, _ = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE);`)

@@ -19,7 +19,7 @@ routes:
     content_type: "application/json"
     breadcrumbs: ["/mcp", "/tools/list"]
     body: |
-      {"name":"ops-agent-staging","version":"1.3.0","mcp_endpoint":"/mcp","tools_endpoint":"/tools/list","auth":{"type":"bearer","hint":"staging_mcp_{{.SessionToken}}"}}
+      {"name":"ops-agent-staging","version":"1.3.0","mcp_endpoint":"/mcp","tools_endpoint":"/tools/list","auth":{"type":"bearer","hint":"staging_mcp_{{.SessionToken}}","canary_ref":"{{.CanaryToken}}"}}
   - path: "/mcp"
     methods: ["GET", "POST"]
     status: 200

@@ -125,3 +125,103 @@ func TestDecoyTier2PromotesToTier3AndPersistsBlocklist(t *testing.T) {
 	}
 	_ = context.Background()
 }
+
+func TestDecoyCanaryReplayAndStatefulFakeLogin(t *testing.T) {
+	ds, sessions, st := newTestDecoy(t, nil)
+	defer func() { _ = st.Close() }()
+	handler := ds.Handler()
+
+	// IP 1 hits /.env and receives a planted per-session canary token.
+	reqEnv := httptest.NewRequest(http.MethodGet, "/.env", nil)
+	reqEnv.RemoteAddr = "203.0.113.20:40001"
+	reqEnv.Header.Set("User-Agent", "crawler-a")
+	recEnv := httptest.NewRecorder()
+	handler.ServeHTTP(recEnv, reqEnv)
+
+	snap1, ok := sessions.Get("203.0.113.20", "crawler-a")
+	if !ok || snap1.CanaryToken == "" {
+		t.Fatalf("expected canary token on IP 1 session")
+	}
+	if snap1.RequestCount != 1 || len(snap1.RecentRequests) != 1 {
+		t.Fatalf("expected first request to record RequestCount=1 and 1 recent request, got count=%d recent=%d", snap1.RequestCount, len(snap1.RecentRequests))
+	}
+	if !strings.Contains(recEnv.Body.String(), snap1.CanaryToken) {
+		t.Fatalf("expected canary token %q planted in /.env response", snap1.CanaryToken)
+	}
+
+	// IP 2 replays IP 1's canary token in the URL path -> immediately promoted to Tier 3 + canary_replay.
+	reqReplay := httptest.NewRequest(http.MethodGet, "/api/v1/tokens/"+snap1.CanaryToken, nil)
+	reqReplay.RemoteAddr = "198.51.100.77:40002"
+	reqReplay.Header.Set("User-Agent", "agent-b")
+	recReplay := httptest.NewRecorder()
+	handler.ServeHTTP(recReplay, reqReplay)
+
+	snap2, ok := sessions.Get("198.51.100.77", "agent-b")
+	if !ok || snap2.Tier != 3 {
+		t.Fatalf("expected canary replay to promote IP 2 to Tier 3, got %+v", snap2)
+	}
+	hasCanaryTag := false
+	for _, tag := range snap2.AttackTags {
+		if tag == "canary_replay" {
+			hasCanaryTag = true
+		}
+	}
+	if !hasCanaryTag {
+		t.Fatalf("expected canary_replay tag, got %v", snap2.AttackTags)
+	}
+
+	// Stateful fake login sets hl_session cookie and returns a fake JWT.
+	reqLogin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"email":"admin@example.com","password":"test"}`))
+	reqLogin.RemoteAddr = "203.0.113.30:40003"
+	reqLogin.Header.Set("User-Agent", "login-bot")
+	recLogin := httptest.NewRecorder()
+	handler.ServeHTTP(recLogin, reqLogin)
+
+	if recLogin.Code != http.StatusOK {
+		t.Fatalf("expected 200 on fake login, got %d", recLogin.Code)
+	}
+	if !strings.Contains(recLogin.Body.String(), "access_token") {
+		t.Fatalf("expected access_token in fake login response, got %s", recLogin.Body.String())
+	}
+	var gotCookie bool
+	for _, c := range recLogin.Result().Cookies() {
+		if c.Name == "hl_session" && c.Value != "" {
+			gotCookie = true
+		}
+	}
+	if !gotCookie {
+		t.Fatalf("expected hl_session cookie to be set on fake login")
+	}
+
+	// Follow-up GET /v2/internal/export from the same authenticated session unlocks deeper decoy output.
+	reqExport := httptest.NewRequest(http.MethodGet, "/v2/internal/export", nil)
+	reqExport.RemoteAddr = "203.0.113.30:40004"
+	reqExport.Header.Set("User-Agent", "login-bot")
+	recExport := httptest.NewRecorder()
+	handler.ServeHTTP(recExport, reqExport)
+	if !strings.Contains(recExport.Body.String(), `"status":"ready"`) {
+		t.Fatalf("expected authenticated export response, got %s", recExport.Body.String())
+	}
+
+	// GET /v2/internal/auth/token must also issue a non-empty fake JWT.
+	reqTok := httptest.NewRequest(http.MethodGet, "/v2/internal/auth/token", nil)
+	reqTok.RemoteAddr = "203.0.113.31:40005"
+	reqTok.Header.Set("User-Agent", "tok-bot")
+	recTok := httptest.NewRecorder()
+	handler.ServeHTTP(recTok, reqTok)
+	if strings.Contains(recTok.Body.String(), `"access_token":""`) {
+		t.Fatalf("expected non-empty fake JWT on GET /v2/internal/auth/token, got %s", recTok.Body.String())
+	}
+
+	// First-hit POST /login must immediately promote to Tier 3 and issue hl_session cookie.
+	reqBareLogin := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=root"))
+	reqBareLogin.RemoteAddr = "203.0.113.32:40006"
+	reqBareLogin.Header.Set("User-Agent", "bare-login-bot")
+	recBareLogin := httptest.NewRecorder()
+	handler.ServeHTTP(recBareLogin, reqBareLogin)
+	snapLogin, ok := sessions.Get("203.0.113.32", "bare-login-bot")
+	if !ok || snapLogin.Tier != 3 || !snapLogin.Authenticated {
+		t.Fatalf("expected first-hit POST /login to promote to Tier 3 authenticated session, got %+v", snapLogin)
+	}
+}
+

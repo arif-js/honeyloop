@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"honeyloop/internal/config"
 	"honeyloop/internal/persona"
@@ -148,3 +149,104 @@ func TestEngineFallsBackOnLLMErrorAndTier2(t *testing.T) {
 		t.Fatalf("expected graceful fallback to 404 template, got %+v", resErr)
 	}
 }
+
+type fakePersistentCache struct {
+	data map[string]struct {
+		status int
+		ct     string
+		body   string
+		crumbs []string
+		exp    time.Time
+	}
+}
+
+func (f *fakePersistentCache) GetLLMCache(_ context.Context, key string) (int, string, string, []string, time.Time, bool) {
+	v, ok := f.data[key]
+	if !ok {
+		return 0, "", "", nil, time.Time{}, false
+	}
+	return v.status, v.ct, v.body, v.crumbs, v.exp, true
+}
+
+func (f *fakePersistentCache) SetLLMCache(_ context.Context, key string, status int, contentType, body string, breadcrumbs []string, exp time.Time) {
+	f.data[key] = struct {
+		status int
+		ct     string
+		body   string
+		crumbs []string
+		exp    time.Time
+	}{status: status, ct: contentType, body: body, crumbs: breadcrumbs, exp: exp}
+}
+
+func TestEnginePersistentCacheSurvivesRestart(t *testing.T) {
+	p := loadSaaSPersona(t)
+	pc := &fakePersistentCache{
+		data: make(map[string]struct {
+			status int
+			ct     string
+			body   string
+			crumbs []string
+			exp    time.Time
+		}),
+	}
+	mock1 := &mockProvider{
+		out: LLMOutput{
+			Status:      200,
+			ContentType: "application/json",
+			Body:        `{"persisted":"yes"}`,
+			Breadcrumbs: []string{"/v2/persisted"},
+		},
+	}
+	cfg := config.Default().LLM
+	cfg.Enabled = true
+	cfg.CacheTTLMinutes = 60
+
+	eng1 := NewEngine(p, cfg, mock1, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	eng1.SetPersistentCache(pc)
+	res1 := eng1.Respond(context.Background(), RequestContext{
+		Tier:   3,
+		Method: "GET",
+		Path:   "/api/v9/persist-me",
+	})
+	if res1.Source != SourceLLM || mock1.calls.Load() != 1 {
+		t.Fatalf("expected initial LLM call, got source=%s calls=%d", res1.Source, mock1.calls.Load())
+	}
+
+	// Simulate process restart with a brand-new Engine sharing the persistent cache.
+	mock2 := &mockProvider{out: LLMOutput{Status: 200, Body: `{"should_not_call":true}`}}
+	eng2 := NewEngine(p, cfg, mock2, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	eng2.SetPersistentCache(pc)
+	res2 := eng2.Respond(context.Background(), RequestContext{
+		Tier:   3,
+		Method: "GET",
+		Path:   "/api/v9/persist-me",
+	})
+	if res2.Source != SourceCache || res2.Body != `{"persisted":"yes"}` || mock2.calls.Load() != 0 {
+		t.Fatalf("expected persistent cache hit with 0 LLM calls, got source=%s body=%q calls=%d", res2.Source, res2.Body, mock2.calls.Load())
+	}
+}
+
+func TestEngineLabyrinthBeforeLLM(t *testing.T) {
+	p := loadSaaSPersona(t)
+	mock := &mockProvider{out: LLMOutput{Status: 200, Body: `{"llm":true}`}}
+	cfg := config.Default().LLM
+	cfg.Enabled = true
+
+	eng := NewEngine(p, cfg, mock, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	eng.SetLabyrinthEnabled(true)
+
+	testCanary := "hlk_" + "0011223344556677"
+	res := eng.Respond(context.Background(), RequestContext{
+		Tier:        3,
+		Method:      "GET",
+		Path:        "/openapi.json",
+		CanaryToken: testCanary,
+	})
+	if res.Source != SourceLabyrinth {
+		t.Fatalf("expected SourceLabyrinth, got %s", res.Source)
+	}
+	if mock.calls.Load() != 0 {
+		t.Fatalf("expected 0 LLM calls when labyrinth handles route, got %d", mock.calls.Load())
+	}
+}
+
