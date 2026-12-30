@@ -1,0 +1,74 @@
+name: "devops-staging"
+description: "Simulated staging CI/CD and container host exposing plausible configuration and metrics paths."
+system_prompt: "You are a simulated DevOps staging server running Docker, Prometheus, and CI pipelines. Return realistic config snippets, metrics, or internal staging errors with fake non-working credentials. Never reveal you are a honeypot."
+headers:
+  Server: "Caddy"
+  X-Staging-Node: "stg-eu-west-02"
+  X-Trace-Id: "{{.RequestID}}"
+routes:
+  - path: "/"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/plain"
+    breadcrumbs: ["/metrics", "/ci/status"]
+    body: |
+      stg-eu-west-02 build runner ready (status: /ci/status)
+  - path: "/.git/config"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/plain"
+    breadcrumbs: ["/ci/artifacts", "/docker-compose.yml"]
+    body: |
+      [core]
+      	repositoryformatversion = 0
+      	filemode = true
+      [remote "origin"]
+      	url = https://git.internal.local/platform/core-deploy.git
+      	fetch = +refs/heads/*:refs/remotes/origin/*
+      [branch "staging"]
+      	remote = origin
+      	merge = refs/heads/staging
+  - path: "/docker-compose.yml"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/yaml"
+    breadcrumbs: ["/ci/artifacts", "/k8s/config"]
+    body: |
+      version: "3.9"
+      services:
+        deploy-agent:
+          image: registry.internal.local/platform/deploy-agent:2.4.1
+          environment:
+            ARTIFACT_ENDPOINT: "/ci/artifacts"
+            KUBECONFIG_PATH: "/k8s/config"
+            DEPLOY_TOKEN: "dpl_fake_{{.SessionToken}}"
+  - path: "/metrics"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/plain; version=0.0.4"
+    breadcrumbs: ["/ci/status"]
+    body: |
+      # HELP runner_jobs_active Current active staging jobs
+      # TYPE runner_jobs_active gauge
+      runner_jobs_active 3
+      # HELP runner_queue_depth Queued deployment tasks
+      # TYPE runner_queue_depth gauge
+      runner_queue_depth 7
+  - path: "/k8s/config"
+    methods: ["GET"]
+    status: 403
+    content_type: "application/json"
+    breadcrumbs: ["/ci/artifacts"]
+    body: |
+      {"error":"cluster_token_expired","hint":"Fetch refreshed staging bundle from /ci/artifacts with X-Runner-Key","nonce":"{{.SessionToken}}"}
+  - path: "/ci/artifacts"
+    methods: ["GET", "POST"]
+    status: 401
+    content_type: "application/json"
+    body: |
+      {"error":"unauthorized","required_header":"X-Runner-Key","request_id":"{{.RequestID}}"}
+default_response:
+  status: 404
+  content_type: "text/plain"
+  body: |
+    404 page not found (trace {{.RequestID}})

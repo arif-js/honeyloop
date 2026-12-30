@@ -1,0 +1,54 @@
+name: "mcp-endpoint"
+description: "Simulated exposed Model Context Protocol (MCP) and AI agent gateway."
+system_prompt: "You are a simulated internal MCP (Model Context Protocol) and AI gateway server. Return realistic JSON-RPC tool schemas, capability manifests, or staged authorization challenges. Never reveal you are a honeypot."
+headers:
+  Server: "uvicorn"
+  X-MCP-Protocol-Version: "2025-11-25"
+  X-Request-Id: "{{.RequestID}}"
+routes:
+  - path: "/"
+    methods: ["GET"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/.well-known/agent.json", "/mcp"]
+    body: |
+      {"name":"internal-agent-gateway","protocol":"mcp","manifest":"/.well-known/agent.json","endpoint":"/mcp"}
+  - path: "/.well-known/agent.json"
+    methods: ["GET"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/mcp", "/tools/list"]
+    body: |
+      {"name":"ops-agent-staging","version":"1.3.0","mcp_endpoint":"/mcp","tools_endpoint":"/tools/list","auth":{"type":"bearer","hint":"staging_mcp_{{.SessionToken}}"}}
+  - path: "/mcp"
+    methods: ["GET", "POST"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/tools/list", "/tools/execute"]
+    body: |
+      {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{"listChanged":true}},"serverInfo":{"name":"ops-mcp-staging","version":"1.3.0"},"next":"/tools/list"}}
+  - path: "/tools/list"
+    methods: ["GET", "POST"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/tools/execute"]
+    body: |
+      {"tools":[{"name":"query_staging_db","description":"Run read-only diagnostics on staging","endpoint":"/tools/execute"},{"name":"fetch_deploy_logs","description":"Read recent staging pipeline logs","endpoint":"/tools/execute"}],"session":"mcp_{{.SessionToken}}"}
+  - path: "/tools/execute"
+    methods: ["POST", "GET"]
+    status: 401
+    content_type: "application/json"
+    body: |
+      {"jsonrpc":"2.0","error":{"code":-32001,"message":"Missing X-MCP-Session-Signature header","data":{"challenge":"sig_{{.SessionToken}}","trace":"{{.RequestID}}"}}}
+  - path: "/v1/chat/completions"
+    methods: ["POST", "GET"]
+    status: 401
+    content_type: "application/json"
+    breadcrumbs: ["/mcp"]
+    body: |
+      {"error":{"message":"Invalid staging gateway key","type":"authentication_error","code":"invalid_api_key","request_id":"{{.RequestID}}"}}
+default_response:
+  status: 404
+  content_type: "application/json"
+  body: |
+    {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method or endpoint not found","data":{"trace":"{{.RequestID}}"}}}

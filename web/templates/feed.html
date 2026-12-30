@@ -1,0 +1,30 @@
+{{define "feed_table"}}
+<table>
+  <thead>
+    <tr>
+      <th>Time (UTC)</th>
+      <th>Tier</th>
+      <th>IP</th>
+      <th>Request</th>
+      <th>Status</th>
+      <th>Source</th>
+      <th>Delay</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .RecentEvents}}
+    <tr>
+      <td class="muted">{{.Timestamp.Format "15:04:05"}}</td>
+      <td><span class="badge tier-{{.Tier}}">T{{.Tier}}</span></td>
+      <td><a href="/sessions/{{.SessionID}}"><code>{{.IP}}</code></a></td>
+      <td><code>{{.Method}} {{.Path}}</code></td>
+      <td>{{.StatusCode}}</td>
+      <td>{{.ResponseSource}}</td>
+      <td>{{.DelayMs}}ms</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="7" class="muted">No decoy hits recorded yet.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}

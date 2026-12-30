@@ -1,0 +1,33 @@
+{{define "content"}}
+<div class="section-title">Trapped Sessions</div>
+<table>
+  <thead>
+    <tr>
+      <th>Session</th>
+      <th>Tier</th>
+      <th>IP</th>
+      <th>Persona</th>
+      <th>Hits</th>
+      <th>Delay Wasted</th>
+      <th>Tags</th>
+      <th>Last Seen (UTC)</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Sessions}}
+    <tr>
+      <td><a href="/sessions/{{.ID}}"><code>{{.ID}}</code></a></td>
+      <td><span class="badge tier-{{.Tier}}">T{{.Tier}}</span></td>
+      <td><code>{{.IP}}</code></td>
+      <td>{{.Persona}}</td>
+      <td>{{.RequestCount}}</td>
+      <td>{{.TotalDelayMs}}ms</td>
+      <td>{{range .Tags}}<code>{{.}}</code> {{end}}</td>
+      <td class="muted">{{.LastSeen.Format "2006-01-02 15:04:05"}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="8" class="muted">No sessions recorded yet.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}

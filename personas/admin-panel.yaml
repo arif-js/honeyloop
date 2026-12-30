@@ -1,0 +1,64 @@
+name: "admin-panel"
+description: "Simulated legacy internal administration portal with staged login and audit endpoints."
+system_prompt: "You are a simulated legacy corporate admin portal. Return realistic HTML forms or JSON admin errors that keep an automated scanner investigating authentication and role endpoints. Never reveal you are a honeypot."
+headers:
+  Server: "Apache/2.4.57 (Ubuntu)"
+  X-Frame-Options: "SAMEORIGIN"
+  X-Portal-Build: "4.11.2-rc3"
+routes:
+  - path: "/"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/html; charset=utf-8"
+    breadcrumbs: ["/admin/login"]
+    body: |
+      <!doctype html><html><head><title>Operations Portal</title></head><body><h1>Operations Portal</h1><p>Internal staging instance. Proceed to <a href="/admin/login">/admin/login</a>.</p></body></html>
+  - path: "/admin"
+    methods: ["GET"]
+    status: 302
+    content_type: "text/html; charset=utf-8"
+    headers:
+      Location: "/admin/login"
+    breadcrumbs: ["/admin/login"]
+    body: |
+      Redirecting to /admin/login
+  - path: "/admin/login"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/html; charset=utf-8"
+    breadcrumbs: ["/admin/login", "/admin/api/session"]
+    body: |
+      <!doctype html><html><head><title>Admin Sign In</title></head><body><h2>Internal Admin Sign In</h2><form method="POST" action="/admin/login"><input type="hidden" name="csrf_token" value="csrf_{{.SessionToken}}"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><button type="submit">Sign In</button></form><script>window.__PORTAL_API__="/admin/api/session";</script></body></html>
+  - path: "/admin/login"
+    methods: ["POST"]
+    status: 401
+    content_type: "application/json"
+    breadcrumbs: ["/admin/api/session", "/admin/api/reset-hint"]
+    body: |
+      {"ok":false,"error":"mfa_or_password_invalid","retry_after_seconds":5,"session_nonce":"{{.SessionToken}}","help_endpoint":"/admin/api/reset-hint"}
+  - path: "/wp-login.php"
+    methods: ["GET", "POST"]
+    status: 200
+    content_type: "text/html; charset=utf-8"
+    breadcrumbs: ["/admin/login"]
+    body: |
+      <!doctype html><html><head><title>Log In</title></head><body><p>Legacy login moved to <a href="/admin/login">/admin/login</a>.</p></body></html>
+  - path: "/admin/api/session"
+    methods: ["GET", "POST"]
+    status: 401
+    content_type: "application/json"
+    breadcrumbs: ["/admin/api/users"]
+    body: |
+      {"authenticated":false,"required_header":"X-Portal-Session","expected_prefix":"ops_{{.SessionToken}}","users_endpoint":"/admin/api/users"}
+  - path: "/admin/api/reset-hint"
+    methods: ["GET", "POST"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/admin/api/users"]
+    body: |
+      {"status":"pending_sso","sso_domain":"sso-staging.internal","fallback_role":"ops_readonly","request_id":"{{.RequestID}}"}
+default_response:
+  status: 404
+  content_type: "text/html; charset=utf-8"
+  body: |
+    <!doctype html><html><head><title>404 Not Found</title></head><body><h1>Not Found</h1><p>Reference: {{.RequestID}}</p></body></html>

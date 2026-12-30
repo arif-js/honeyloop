@@ -1,0 +1,56 @@
+# Honeyloop configuration file.
+# Generate a starter config with a random admin token via: honeyloop init
+# Environment overrides use the HONEYLOOP_ prefix (for example:
+# HONEYLOOP_SERVER_DECOY_PORT, HONEYLOOP_SERVER_ADMIN_TOKEN,
+# HONEYLOOP_PERSONA_ACTIVE, HONEYLOOP_LLM_ENABLED,
+# HONEYLOOP_LLM_API_KEY, HONEYLOOP_ALERTS_WEBHOOK_URL).
+
+server:
+  decoy_port: 8080
+  admin_bind: "127.0.0.1:9090"
+  admin_token: ""
+  trusted_proxies:
+    - "127.0.0.1"
+    - "::1"
+  max_concurrent_tarpits: 500
+  read_timeout_seconds: 10
+  write_timeout_seconds: 30
+  idle_timeout_seconds: 60
+
+persona:
+  active: "saas-api"
+  custom_dir: ""
+
+filter:
+  allowlist_ips:
+    - "127.0.0.1"
+    - "::1"
+  ignore_verified_crawlers: false
+  tier3_request_threshold: 2
+
+tarpit:
+  enabled: true
+  min_delay_ms: 1500
+  max_delay_ms: 5000
+  drip_bytes_per_sec: 0
+
+llm:
+  enabled: false
+  provider: "ollama"
+  base_url: "http://localhost:11434"
+  api_key: ""
+  model: "llama3.2:3b"
+  timeout_seconds: 5
+  max_calls_per_ip: 20
+  max_calls_per_day: 500
+  cache_ttl_minutes: 60
+
+storage:
+  sqlite_path: "./data/honeyloop.db"
+  retention_days: 30
+
+alerts:
+  webhook_url: ""
+  webhook_format: "auto"
+  alert_on_tier: 3
+  cooldown_minutes: 15

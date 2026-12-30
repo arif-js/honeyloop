@@ -1,0 +1,61 @@
+{{define "content"}}
+<div class="grid">
+  <div class="card">
+    <div class="label">Tier 3 Attackers</div>
+    <div class="value">{{.Stats.Tier3Sessions}}</div>
+  </div>
+  <div class="card">
+    <div class="label">Total Sessions</div>
+    <div class="value">{{.Stats.TotalSessions}}</div>
+  </div>
+  <div class="card">
+    <div class="label">Total Probes</div>
+    <div class="value">{{.Stats.TotalEvents}}</div>
+  </div>
+  <div class="card">
+    <div class="label">Blocked IPs</div>
+    <div class="value">{{.Stats.BlockedIPCount}}</div>
+  </div>
+  <div class="card">
+    <div class="label">Time Wasted</div>
+    <div class="value">{{.TotalDelaySec}}s</div>
+  </div>
+  <div class="card">
+    <div class="label">LLM Calls Today</div>
+    <div class="value">{{.DailyLLMCalls}} / {{.MaxDailyLLM}}</div>
+  </div>
+</div>
+
+{{if .Stats.TopPaths}}
+<div class="section-title">Top Targeted Paths</div>
+<table>
+  <thead><tr><th>Path</th><th>Hits</th></tr></thead>
+  <tbody>
+    {{range .Stats.TopPaths}}
+    <tr><td><code>{{.Path}}</code></td><td>{{.Count}}</td></tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}
+
+<div class="section-title">
+  <span>Live Trap Feed</span>
+  <span class="muted">Auto-refreshes every 3s</span>
+</div>
+<div id="live-feed">
+  {{template "feed_table" .}}
+</div>
+
+<script>
+setInterval(function() {
+  fetch('/partials/feed', { credentials: 'same-origin' })
+    .then(function(r) { return r.ok ? r.text() : null; })
+    .then(function(html) {
+      if (html !== null) {
+        document.getElementById('live-feed').innerHTML = html;
+      }
+    })
+    .catch(function() {});
+}, 3000);
+</script>
+{{end}}

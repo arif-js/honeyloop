@@ -1,0 +1,43 @@
+{{define "content"}}
+<div class="section-title">
+  <span>Confirmed Tier 3 Blocklist</span>
+  <span>
+    <a class="btn" href="/blocklist.txt">Export .txt</a>
+    <a class="btn" href="/blocklist.nginx">Export Nginx</a>
+    <a class="btn" href="/blocklist.json">Export JSON</a>
+  </span>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>IP</th>
+      <th>Reason</th>
+      <th>Hits</th>
+      <th>First Blocked (UTC)</th>
+      <th>Expires (UTC)</th>
+      <th>Action</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Blocklist}}
+    <tr>
+      <td><code>{{.IP}}</code></td>
+      <td><code>{{.Reason}}</code></td>
+      <td>{{.HitCount}}</td>
+      <td class="muted">{{.FirstBlocked.Format "2006-01-02 15:04"}}</td>
+      <td class="muted">{{.ExpiresAt.Format "2006-01-02 15:04"}}</td>
+      <td>
+        <form method="POST" action="/blocklist/remove" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+          <input type="hidden" name="ip" value="{{.IP}}">
+          <button type="submit" class="btn btn-danger">Remove</button>
+        </form>
+      </td>
+    </tr>
+    {{else}}
+    <tr><td colspan="6" class="muted">Blocklist is currently empty.</td></tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}

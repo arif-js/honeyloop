@@ -1,0 +1,32 @@
+{{define "content"}}
+<div class="section-title">
+  <span>Session <code>{{.Session.ID}}</code> ({{.Session.IP}})</span>
+  <a class="btn" href="/sessions">Back to Sessions</a>
+</div>
+
+<div class="card" style="margin-bottom: 18px;">
+  <div><strong>Tier:</strong> <span class="badge tier-{{.Session.Tier}}">Tier {{.Session.Tier}}</span> &nbsp; <strong>Persona:</strong> {{.Session.Persona}} &nbsp; <strong>Requests:</strong> {{.Session.RequestCount}} &nbsp; <strong>Total Delay:</strong> {{.Session.TotalDelayMs}}ms</div>
+  <div style="margin-top: 8px;"><strong>User-Agent:</strong> <code>{{.Session.UserAgent}}</code></div>
+  <div style="margin-top: 8px;"><strong>Quick Ban Rules:</strong></div>
+  <pre>iptables -A INPUT -s {{.Session.IP}} -j DROP
+deny {{.Session.IP}};</pre>
+</div>
+
+<div class="section-title">Request Transcript</div>
+{{range .Events}}
+<div class="card" style="margin-bottom: 12px;">
+  <div>
+    <strong><code>{{.Method}} {{.Path}}{{if .Query}}?{{.Query}}{{end}}</code></strong>
+    <span class="muted"> | HTTP {{.StatusCode}} | {{.ResponseSource}} | {{.DelayMs}}ms | {{.Timestamp.Format "2006-01-02 15:04:05 UTC"}}</span>
+  </div>
+  {{if .BodySnippet}}
+  <div class="muted" style="margin-top: 8px;">Request Body:</div>
+  <pre>{{.BodySnippet}}</pre>
+  {{end}}
+  <div class="muted" style="margin-top: 8px;">Decoy Response:</div>
+  <pre>{{.ResponseBody}}</pre>
+</div>
+{{else}}
+<div class="card muted">No events logged for this session.</div>
+{{end}}
+{{end}}

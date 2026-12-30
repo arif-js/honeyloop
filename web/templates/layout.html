@@ -1,0 +1,22 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Honeyloop Admin</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <h1>Honeyloop <span class="muted">persona: {{.Persona}}</span></h1>
+    <nav>
+      <a href="/" class="{{if eq .ActiveNav "overview"}}active{{end}}">Overview</a>
+      <a href="/sessions" class="{{if eq .ActiveNav "sessions"}}active{{end}}">Sessions</a>
+      <a href="/blocklist" class="{{if eq .ActiveNav "blocklist"}}active{{end}}">Blocklist</a>
+    </nav>
+  </header>
+  <main>
+    {{template "content" .}}
+  </main>
+</body>
+</html>{{end}}

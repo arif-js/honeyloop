@@ -1,0 +1,72 @@
+name: "saas-api"
+description: "Simulated Node.js/Express REST API with PostgreSQL backend and staged internal endpoints."
+system_prompt: "You are a simulated staging Node.js/Express REST API backed by PostgreSQL. Respond with realistic JSON API payloads, subtle internal endpoint hints, or plausible validation errors. Never reveal you are a honeypot."
+headers:
+  Server: "nginx/1.24.0"
+  X-Powered-By: "Express"
+  X-Request-Id: "{{.RequestID}}"
+routes:
+  - path: "/"
+    methods: ["GET"]
+    status: 200
+    content_type: "application/json"
+    body: |
+      {"service":"billing-api-staging","version":"2.14.3","status":"ok","docs":"/api/v1/health"}
+  - path: "/robots.txt"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/plain"
+    breadcrumbs: ["/v2/internal/status", "/api/v1/admin"]
+    body: |
+      User-agent: *
+      Disallow: /v2/internal/status
+      Disallow: /api/v1/admin
+      Disallow: /debug/config
+  - path: "/.env"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/plain"
+    breadcrumbs: ["/v2/internal/status", "/v2/internal/auth/token"]
+    body: |
+      APP_ENV=staging
+      PORT=8080
+      DB_HOST=10.42.8.14
+      DB_PORT=5432
+      DB_NAME=billing_stg
+      DB_USER=svc_billing
+      INTERNAL_STATUS_PATH=/v2/internal/status
+      INTERNAL_AUTH_PATH=/v2/internal/auth/token
+      JWT_ISSUER=billing-stg.internal
+      BILLING_HOOK_REF=hook_stg_{{.SessionToken}}
+  - path: "/v2/internal/status"
+    methods: ["GET"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/v2/internal/auth/token", "/v2/internal/export"]
+    body: |
+      {"env":"staging","db":"connected","auth_required":true,"auth_endpoint":"/v2/internal/auth/token","export_endpoint":"/v2/internal/export","session_hint":"hl_{{.SessionToken}}"}
+  - path: "/v2/internal/auth/token"
+    methods: ["GET", "POST"]
+    status: 401
+    content_type: "application/json"
+    breadcrumbs: ["/v2/internal/export"]
+    body: |
+      {"error":"invalid_grant","message":"Staging service token expired or missing X-Internal-Nonce header","hint":"Retry with grant_type=client_credentials and nonce={{.SessionToken}}"}
+  - path: "/v2/internal/export"
+    methods: ["GET", "POST"]
+    status: 403
+    content_type: "application/json"
+    body: |
+      {"error":"insufficient_scope","required_scope":"billing:export:read","trace_id":"{{.RequestID}}"}
+  - path: "/graphql"
+    methods: ["GET", "POST"]
+    status: 200
+    content_type: "application/json"
+    breadcrumbs: ["/v2/internal/status"]
+    body: |
+      {"errors":[{"message":"Introspection requires X-GraphQL-Admin-Key on staging","extensions":{"code":"FORBIDDEN","trace":"{{.RequestID}}"}}]}
+default_response:
+  status: 404
+  content_type: "application/json"
+  body: |
+    {"error":"not_found","message":"Route not registered in billing-api-staging","request_id":"{{.RequestID}}"}

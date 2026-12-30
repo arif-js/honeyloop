@@ -1,0 +1,278 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"honeyloop/internal/alert"
+	"honeyloop/internal/config"
+	"honeyloop/internal/filter"
+	"honeyloop/internal/persona"
+	"honeyloop/internal/responder"
+	"honeyloop/internal/server"
+	"honeyloop/internal/session"
+	"honeyloop/internal/storage"
+)
+
+// Version is set at build time via -ldflags "-X main.Version=vX.Y.Z".
+var Version = "dev"
+
+func main() {
+	if len(os.Args) < 2 {
+		printUsage()
+		os.Exit(1)
+	}
+
+	var err error
+	switch os.Args[1] {
+	case "init":
+		err = runInit(os.Args[2:])
+	case "validate":
+		err = runValidate(os.Args[2:])
+	case "up":
+		err = runUp(os.Args[2:])
+	case "blocklist":
+		err = runBlocklist(os.Args[2:])
+	case "version", "--version", "-v":
+		fmt.Printf("honeyloop %s\n", Version)
+		return
+	case "-h", "--help", "help":
+		printUsage()
+		return
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", os.Args[1])
+		printUsage()
+		os.Exit(1)
+	}
+
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func printUsage() {
+	fmt.Println("Honeyloop - dynamic open-source HTTP honeypot and tarpit")
+	fmt.Println()
+	fmt.Println("Usage:")
+	fmt.Println("  honeyloop init [-o honeyloop.yaml] [--force]")
+	fmt.Println("  honeyloop validate [-c honeyloop.yaml]")
+	fmt.Println("  honeyloop up [-c honeyloop.yaml]")
+	fmt.Println("  honeyloop blocklist [-c honeyloop.yaml] [--format plain|nginx|json]")
+	fmt.Println("  honeyloop version | --version | -v")
+}
+
+func runInit(args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	out := fs.String("o", "honeyloop.yaml", "output config path")
+	force := fs.Bool("force", false, "overwrite existing config file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := config.WriteDefault(*out, *force); err != nil {
+		return err
+	}
+	fmt.Printf("Created %s with a freshly generated random admin token.\n", *out)
+	return nil
+}
+
+func runValidate(args []string) error {
+	fs := flag.NewFlagSet("validate", flag.ContinueOnError)
+	cfgPath := fs.String("c", "honeyloop.yaml", "path to config file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	reg, err := persona.LoadRegistry(cfg.Persona.CustomDir)
+	if err != nil {
+		return err
+	}
+	p, err := reg.Get(cfg.Persona.Active)
+	if err != nil {
+		return err
+	}
+	if _, err := filter.New(cfg); err != nil {
+		return err
+	}
+	fmt.Printf("Config valid. Active persona: %s (%d routes)\n", p.Name, len(p.Routes))
+	return nil
+}
+
+func runBlocklist(args []string) error {
+	fs := flag.NewFlagSet("blocklist", flag.ContinueOnError)
+	cfgPath := fs.String("c", "honeyloop.yaml", "path to config file")
+	format := fs.String("format", "plain", "output format: plain, nginx, or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	st, err := storage.Open(cfg.Storage.SQLitePath, slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError})))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+
+	entries, err := st.ListBlocklist(context.Background())
+	if err != nil {
+		return err
+	}
+
+	switch strings.ToLower(strings.TrimSpace(*format)) {
+	case "plain":
+		for _, e := range entries {
+			if ip, ok := storage.CanonicalIP(e.IP); ok {
+				fmt.Println(ip)
+			}
+		}
+	case "nginx":
+		for _, e := range entries {
+			if ip, ok := storage.CanonicalIP(e.IP); ok {
+				fmt.Printf("deny %s;\n", ip)
+			}
+		}
+	case "json":
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(entries)
+	default:
+		return fmt.Errorf("unsupported format %q (use plain, nginx, or json)", *format)
+	}
+	return nil
+}
+
+func runUp(args []string) error {
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	cfgPath := fs.String("c", "honeyloop.yaml", "path to config file")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	if strings.TrimSpace(cfg.Server.AdminToken) == "" {
+		if !config.IsLoopbackBind(cfg.Server.AdminBind) {
+			return errors.New("server.admin_token is required when server.admin_bind is non-loopback")
+		}
+		ephemeral, err := config.GenerateToken()
+		if err != nil {
+			return err
+		}
+		cfg.Server.AdminToken = ephemeral
+		logger.Warn("ephemeral_admin_token_generated",
+			"note", "set server.admin_token or HONEYLOOP_SERVER_ADMIN_TOKEN for persistence",
+			"admin_token", ephemeral,
+		)
+	}
+
+	reg, err := persona.LoadRegistry(cfg.Persona.CustomDir)
+	if err != nil {
+		return err
+	}
+	activePersona, err := reg.Get(cfg.Persona.Active)
+	if err != nil {
+		return err
+	}
+	clf, err := filter.New(cfg)
+	if err != nil {
+		return err
+	}
+
+	st, err := storage.Open(cfg.Storage.SQLitePath, logger)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+
+	if err := st.Prune(context.Background(), cfg.Storage.RetentionDays); err != nil {
+		logger.Warn("startup_storage_prune_failed", "error", err)
+	}
+
+	alerts := alert.NewDispatcher(cfg.Alerts, nil, logger)
+	defer alerts.Close()
+
+	sessions := session.NewStore(session.DefaultMaxSessions, session.DefaultIdleTTL)
+	engine := responder.NewEngine(activePersona, cfg.LLM, nil, logger)
+	tarpit := responder.NewTarpit(cfg.Tarpit, cfg.Server.MaxConcurrentTarpits)
+
+	decoy := server.NewDecoyServer(cfg, activePersona, clf, sessions, engine, tarpit, st, alerts, logger)
+	decoySrv := decoy.HTTPServer()
+
+	admin, err := server.NewAdminServer(cfg, st, engine, logger)
+	if err != nil {
+		return err
+	}
+	adminSrv := admin.HTTPServer()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if err := st.Prune(context.Background(), cfg.Storage.RetentionDays); err != nil {
+					logger.Warn("storage_prune_failed", "error", err)
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	errCh := make(chan error, 2)
+	go func() {
+		logger.Info("honeyloop_decoy_started",
+			"version", Version,
+			"decoy_addr", decoySrv.Addr,
+			"persona", activePersona.Name,
+			"llm_enabled", cfg.LLM.Enabled,
+		)
+		if err := decoySrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("decoy server: %w", err)
+		}
+	}()
+
+	go func() {
+		logger.Info("honeyloop_admin_started", "admin_addr", adminSrv.Addr)
+		if err := adminSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("admin server: %w", err)
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		logger.Info("honeyloop_shutting_down")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return errors.Join(decoySrv.Shutdown(shutdownCtx), adminSrv.Shutdown(shutdownCtx))
+	case err := <-errCh:
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = decoySrv.Shutdown(shutdownCtx)
+		_ = adminSrv.Shutdown(shutdownCtx)
+		return err
+	}
+}
