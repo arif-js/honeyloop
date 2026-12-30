@@ -3,6 +3,7 @@
 .github
 data
 dist
+docs
 honeyloop
 honeyloop.yaml
 *.db
