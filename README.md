@@ -1,4 +1,8 @@
-# Honeyloop
+<p align="center">
+  <img src="assets/logo.png" alt="Honeyloop logo" width="160">
+</p>
+
+<h1 align="center">Honeyloop</h1>
 
 Honeyloop is an open-source, self-hosted dynamic HTTP honeypot and tarpit written in Go. Point an unused subdomain at Honeyloop to trap autonomous scanners and AI attackers in stateful decoy loops, waste their time and tokens, receive instant zero-noise webhook alerts, and export confirmed attacker IP blocklists.
 
