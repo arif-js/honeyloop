@@ -163,9 +163,9 @@
           <span class="text-amber-500/50">/</span>
           <span>Zero CGO</span>
           <span class="text-amber-500/50">/</span>
-          <span>Pure-Go SQLite</span>
+          <span>Canary Tokens &amp; Labyrinth</span>
           <span class="text-amber-500/50">/</span>
-          <span>Zero Hosting Required</span>
+          <span>Prometheus /metrics</span>
           <span class="text-amber-500/50">/</span>
           <span>MIT Open Source</span>
         </div>
@@ -285,11 +285,11 @@
           <div class="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 font-mono text-lg font-black text-amber-400">02</div>
           <h3 class="text-xl font-bold text-white">Serve Warm, Sticky Lies</h3>
           <p class="mt-2 text-sm leading-relaxed text-slate-300">
-            Works at zero cost out of the box using 4 built-in YAML personas with chained fake breadcrumbs. Optional capped LLM mode (Ollama, OpenAI, Anthropic) invents adaptive decoys for novel probes without draining your wallet.
+            Works at zero cost out of the box with 4 YAML personas, per-session canary tokens, stateful fake logins, and an endless OpenAPI/pagination labyrinth. Optional LLM mode caches replies in SQLite across restarts.
           </p>
           <div class="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-400">
-            <span class="text-amber-400">tarpit:</span> wait BEFORE llm call<br />
-            <span class="text-amber-400">caps:</span> max_calls_per_ip + per_day
+            <span class="text-amber-400">canary:</span> hlk_&lt;16hex&gt; per session<br />
+            <span class="text-amber-400">labyrinth:</span> /openapi.json + endless cursors
           </div>
         </article>
 
@@ -297,11 +297,11 @@
           <div class="mb-4 inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 font-mono text-lg font-black text-amber-400">03</div>
           <h3 class="text-xl font-bold text-white">Collect Clean Receipts (:9090)</h3>
           <p class="mt-2 text-sm leading-relaxed text-slate-300">
-            Inspect auto-escaped attacker transcripts in the embedded admin dashboard (bound strictly to localhost), get webhook alerts, and export ready-to-paste Nginx or plain-text IP blocklists.
+            Inspect auto-escaped transcripts with offline GeoIP/ASN enrichment, scrape Prometheus <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">/metrics</code>, push to Cloudflare Custom Lists, and export Nginx, Caddy, or CrowdSec blocklists.
           </p>
           <div class="mt-4 rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-rose-300">
-            deny 203.0.113.42;<br />
-            deny 198.51.100.19;
+            /blocklist.nginx | .caddy | .cloudflare<br />
+            /blocklist.crowdsec | /metrics
           </div>
         </article>
       </div>
@@ -327,6 +327,57 @@
             <div id="personaRoutes" class="mt-1.5 flex flex-wrap gap-1.5 font-mono text-xs"></div>
           </div>
           <pre id="personaSnippet" class="overflow-x-auto rounded-xl border border-slate-800 bg-[#070a10] p-4 font-mono text-xs leading-relaxed text-amber-200 md:col-span-7"></pre>
+        </div>
+      </div>
+
+      <!-- v1.1.0 Capabilities Grid -->
+      <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div class="honey-card rounded-2xl p-5">
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Per-Session Canaries</p>
+          <h3 class="mt-1 text-base font-bold text-white">Cross-IP Token Correlation</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-300">
+            Plants a unique <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">hlk_*</code> canary across all 4 personas. Replaying it in any path, header, query, or body escalates straight to Tier 3 and links the origin IP in alerts.
+          </p>
+        </div>
+
+        <div class="honey-card rounded-2xl p-5">
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Stateful Fake Auth</p>
+          <h3 class="mt-1 text-base font-bold text-white">Decoy Cookies &amp; Synthetic JWTs</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-300">
+            Login traps set an <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">hl_session</code> cookie, mint a believable synthetic JWT, and unlock deeper fake authenticated endpoints on follow-up requests.
+          </p>
+        </div>
+
+        <div class="honey-card rounded-2xl p-5">
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Zero-Cost Labyrinth</p>
+          <h3 class="mt-1 text-base font-bold text-white">Endless OpenAPI &amp; Pagination</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-300">
+            Serves <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">/openapi.json</code>, endless cursor-paginated JSON records, and depth-capped recursive HTML directories to burn AI-agent loops at $0 LLM cost.
+          </p>
+        </div>
+
+        <div class="honey-card rounded-2xl p-5">
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Persistent LLM Cache</p>
+          <h3 class="mt-1 text-base font-bold text-white">Survives Restarts In SQLite</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-300">
+            When optional Ollama, OpenAI, or Anthropic mode is enabled, generated decoy replies are cached in SQLite with TTL pruning alongside hard per-IP and daily caps.
+          </p>
+        </div>
+
+        <div class="honey-card rounded-2xl p-5">
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Observability</p>
+          <h3 class="mt-1 text-base font-bold text-white">Prometheus /metrics &amp; Offline GeoIP</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-300">
+            Zero-dependency Prometheus exposition on <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">:9090/metrics</code> plus pure-Go offline CSV CIDR-to-Country/ASN lookup with zero outbound lookups.
+          </p>
+        </div>
+
+        <div class="honey-card rounded-2xl p-5">
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Edge Exporters</p>
+          <h3 class="mt-1 text-base font-bold text-white">Nginx, Caddy, Cloudflare &amp; CrowdSec</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-300">
+            Export confirmed Tier 3 IPs over HTTP or CLI (<code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">honeyloop blocklist --format</code>), or push asynchronously straight to a Cloudflare Custom IP List.
+          </p>
         </div>
       </div>
     </section>
@@ -366,6 +417,11 @@
             <button type="button" data-probe="vault" class="probe-btn flex w-full items-center justify-between rounded-xl border border-slate-700 bg-slate-900/90 px-4 py-3 text-left font-mono text-xs transition hover:border-amber-400 hover:bg-amber-500/10">
               <span><strong class="text-amber-400">GET</strong> /internal/vault-ping</span>
               <span class="text-slate-400">Breadcrumb</span>
+            </button>
+
+            <button type="button" data-probe="labyrinth" class="probe-btn flex w-full items-center justify-between rounded-xl border border-slate-700 bg-slate-900/90 px-4 py-3 text-left font-mono text-xs transition hover:border-amber-400 hover:bg-amber-500/10">
+              <span><strong class="text-amber-400">GET</strong> /openapi.json</span>
+              <span class="text-slate-400">Labyrinth</span>
             </button>
 
             <button type="button" data-probe="inject" class="probe-btn flex w-full items-center justify-between rounded-xl border border-slate-700 bg-slate-900/90 px-4 py-3 text-left font-mono text-xs transition hover:border-amber-400 hover:bg-amber-500/10">
@@ -472,7 +528,7 @@
 
         <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-5 text-xs text-slate-400">
           <span>Honeyloop is 100% open-source software licensed under MIT. Deploy on an isolated subdomain.</span>
-          <span class="font-mono text-amber-400/90">v1.1.0 ready</span>
+          <a href="https://github.com/arif-js/honeyloop/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer" class="font-mono text-amber-400/90 transition hover:text-amber-300">v1.1.0</a>
         </div>
       </div>
     </section>
@@ -883,17 +939,17 @@
       // --- Persona Switcher ---
       const personas = {
         'saas-api': {
-          desc: 'Poses as an internal SaaS billing and staging API with fake config dumps, synthetic tokens, and chained internal vault endpoints.',
-          routes: ['/.env', '/api/v1/config', '/internal/vault-ping', '/debug/vars'],
+          desc: 'Poses as an internal SaaS billing and staging API with fake config dumps, per-session canary tokens, stateful fake logins, and endless OpenAPI pagination.',
+          routes: ['/.env', '/api/v1/auth/login', '/openapi.json', '/v2/internal/export'],
           snippet: `HTTP/1.1 200 OK
 Content-Type: text/plain
-X-Powered-By: staging-api-v2
+X-Powered-By: Express
 
 APP_ENV=staging
-DB_HOST=db-staging-01.internal
-DB_USER=billing_readonly
-BILLING_HOOK_REF=hl_decoy_94f2a8c1
-NEXT_SYNC_ENDPOINT=/internal/vault-ping`
+DB_HOST=10.42.8.14
+INTERNAL_AUTH_PATH=/v2/internal/auth/token
+BILLING_HOOK_REF=hook_stg_94f2a8c1
+STAGING_CANARY_KEY=hlk_94f2a8c17e30b14d`
         },
         'admin-panel': {
           desc: 'Mimics a legacy PHP/WordPress admin portal that accepts any credential with an agonizingly slow login check and endless 2FA loops.',
@@ -973,11 +1029,27 @@ X-Request-Id: hl-decoy-9921
 
 APP_NAME=acme-billing-staging
 DB_HOST=10.240.0.18
-DB_USER=readonly_audit
-VAULT_SYNC_URL=/internal/vault-ping
-NOTE=Rotating credentials... please check VAULT_SYNC_URL`,
+INTERNAL_AUTH_PATH=/api/v1/auth/login
+STAGING_CANARY_KEY=hlk_94f2a8c17e30b14d
+NOTE=Rotating credentials... inspect /openapi.json`,
+          nextKey: 'labyrinth',
+          nextLabel: 'Follow Breadcrumb: GET /openapi.json ->'
+        },
+        labyrinth: {
+          cmd: 'curl -i https://staging-decoy.example/openapi.json',
+          body: `HTTP/1.1 200 OK
+Content-Type: application/json
+
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Internal Staging Ledger API", "version": "2.4.1-staging" },
+  "paths": {
+    "/api/v1/records": { "get": { "description": "Pass cursor=hl_1 to paginate endlessly" } },
+    "/files/archive/2025": { "get": { "summary": "Recursive staging snapshots" } }
+  }
+}`,
           nextKey: 'vault',
-          nextLabel: 'Follow Breadcrumb: GET /internal/vault-ping ->'
+          nextLabel: 'Follow Labyrinth: GET /internal/vault-ping ->'
         },
         wp: {
           cmd: 'curl -X POST https://staging-decoy.example/wp-login.php -d "log=admin&pwd=password123"',
