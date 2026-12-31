@@ -273,8 +273,11 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("persona.active cannot be empty"))
 	}
 	for hostPattern, personaName := range c.Persona.HostMap {
-		if strings.TrimSpace(hostPattern) == "" {
+		pat := strings.TrimSpace(hostPattern)
+		if pat == "" {
 			errs = append(errs, errors.New("persona.host_map contains an empty host key"))
+		} else if pat == "*" || pat == "*." || (strings.HasPrefix(pat, "*.") && strings.Contains(pat[2:], "*")) || (!strings.HasPrefix(pat, "*.") && strings.Contains(pat, "*")) {
+			errs = append(errs, fmt.Errorf("persona.host_map invalid wildcard pattern %q (use exact host or *.domain)", hostPattern))
 		}
 		if strings.TrimSpace(personaName) == "" {
 			errs = append(errs, fmt.Errorf("persona.host_map[%q] cannot be empty", hostPattern))

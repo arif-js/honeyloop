@@ -307,23 +307,30 @@ routes:
 	}
 
 	// 3. AI-agent honey-links classify as Tier 3 with ai_agent_suspected and increment Prometheus counter.
-	for _, p := range []string{"/_hl_agent/schema", "/.well-known/agent-verify"} {
-		reqAI := httptest.NewRequest(http.MethodGet, p, nil)
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/_hl_agent/schema"},
+		{http.MethodGet, "/.well-known/agent-verify"},
+		{http.MethodPost, "/_hl_agent/capabilities"},
+	} {
+		reqAI := httptest.NewRequest(tc.method, tc.path, nil)
 		reqAI.Host = "default.staging.example"
 		reqAI.RemoteAddr = "203.0.113.52:10003"
 		reqAI.Header.Set("User-Agent", "auto-agent/2.0")
 		recAI := httptest.NewRecorder()
 		h.ServeHTTP(recAI, reqAI)
 		if recAI.Code != http.StatusOK || !strings.Contains(recAI.Body.String(), "verification_pending") {
-			t.Fatalf("expected labyrinth agent trap JSON for %s, got %d %q", p, recAI.Code, recAI.Body.String())
+			t.Fatalf("expected labyrinth agent trap JSON for %s %s, got %d %q", tc.method, tc.path, recAI.Code, recAI.Body.String())
 		}
 	}
 	snapAI, ok := sessions.Get("203.0.113.52", "auto-agent/2.0")
 	if !ok || snapAI.Tier != 3 || snapAI.CanaryToken == "" {
 		t.Fatalf("expected Tier 3 AI-agent session with canary token, got %+v", snapAI)
 	}
-	if !strings.Contains(collector.RenderPrometheus(0), "honeyloop_ai_agent_hits_total 2") {
-		t.Fatalf("expected honeyloop_ai_agent_hits_total 2, got:\n%s", collector.RenderPrometheus(0))
+	if !strings.Contains(collector.RenderPrometheus(0), "honeyloop_ai_agent_hits_total 3") {
+		t.Fatalf("expected honeyloop_ai_agent_hits_total 3, got:\n%s", collector.RenderPrometheus(0))
 	}
 
 	// 4. Zero-downtime reload updates custom persona + enricher while preserving active sessions and canaryIndex.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -270,7 +271,10 @@ func runUp(args []string) error {
 	decoy.SetCloudflarePusher(cfPusher)
 	decoySrv := decoy.HTTPServer()
 
+	var reloadOpMu sync.Mutex
 	reloadAll := func() error {
+		reloadOpMu.Lock()
+		defer reloadOpMu.Unlock()
 		newReg, err := persona.LoadRegistry(cfg.Persona.CustomDir)
 		if err != nil {
 			return fmt.Errorf("reload personas: %w", err)

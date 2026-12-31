@@ -14,19 +14,26 @@ import (
 // TryLabyrinth handles zero-cost infinite trap routes (OpenAPI specs, endless paginated JSON,
 // and recursive fake directory listings) without invoking an LLM.
 func TryLabyrinth(method, reqPath, rawQuery, host, canaryToken string) (Result, bool) {
-	if !strings.EqualFold(method, "GET") && !strings.EqualFold(method, "HEAD") {
-		return Result{}, false
-	}
 	clean := strings.TrimRight(strings.TrimSpace(reqPath), "/")
 	if clean == "" {
 		clean = "/"
 	}
 
+	// AI-agent honey-links accept GET, HEAD, and POST (e.g., MCP tool invocations).
+	if clean == "/.well-known/agent-verify" || strings.HasPrefix(clean, "/_hl_agent") {
+		if strings.EqualFold(method, "GET") || strings.EqualFold(method, "HEAD") || strings.EqualFold(method, "POST") {
+			return renderAgentHoneyTrap(clean, canaryToken), true
+		}
+		return Result{}, false
+	}
+
+	if !strings.EqualFold(method, "GET") && !strings.EqualFold(method, "HEAD") {
+		return Result{}, false
+	}
+
 	switch {
 	case clean == "/openapi.json" || clean == "/swagger.json" || clean == "/api-docs":
 		return renderFakeOpenAPI(host), true
-	case clean == "/.well-known/agent-verify" || strings.HasPrefix(clean, "/_hl_agent"):
-		return renderAgentHoneyTrap(clean, canaryToken), true
 	case clean == "/api/v1/records" || clean == "/api/v2/records" || strings.HasPrefix(clean, "/api/v1/export"):
 		return renderEndlessPagination(clean, rawQuery, canaryToken), true
 	case strings.HasPrefix(clean, "/files") || strings.HasPrefix(clean, "/archive") || strings.HasPrefix(clean, "/backups"):

@@ -1191,8 +1191,8 @@ docker compose up --build -d`,
 ./honeyloop blocklist -c honeyloop.yaml --format crowdsec
 
 # Or pull live feeds & Prometheus metrics from the local admin API (:9090)
-curl -H "Authorization: Bearer $HONEYLOOP_ADMIN_TOKEN" "$ADMIN_BASE/blocklist.nginx"
-curl -H "Authorization: Bearer $HONEYLOOP_ADMIN_TOKEN" "$ADMIN_BASE/metrics"`
+curl -H "Authorization: Bearer $HONEYLOOP_ADMIN_TOKEN" 127.0.0.1:9090/blocklist.nginx
+curl -H "Authorization: Bearer $HONEYLOOP_ADMIN_TOKEN" 127.0.0.1:9090/metrics`
       };
 
       const deployCode = document.getElementById('deployCode');
