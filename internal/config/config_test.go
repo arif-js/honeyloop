@@ -102,6 +102,26 @@ func TestValidateErrors(t *testing.T) {
 			name:   "invalid webhook format",
 			mutate: func(c *Config) { c.Alerts.WebhookFormat = "xml" },
 		},
+		{
+			name:   "host_map empty host key",
+			mutate: func(c *Config) { c.Persona.HostMap = map[string]string{"": "saas-api"} },
+		},
+		{
+			name:   "host_map empty persona name",
+			mutate: func(c *Config) { c.Persona.HostMap = map[string]string{"api.staging.internal": ""} },
+		},
+		{
+			name:   "host_map bare wildcard",
+			mutate: func(c *Config) { c.Persona.HostMap = map[string]string{"*": "saas-api"} },
+		},
+		{
+			name:   "host_map trailing dot wildcard",
+			mutate: func(c *Config) { c.Persona.HostMap = map[string]string{"*.": "saas-api"} },
+		},
+		{
+			name:   "host_map mid-host wildcard",
+			mutate: func(c *Config) { c.Persona.HostMap = map[string]string{"a.*.internal": "saas-api"} },
+		},
 	}
 
 	for _, tc := range cases {
