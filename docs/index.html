@@ -4,6 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Honeyloop - Please Hold, Your Exploit Is Very Important To Us</title>
+  <meta name="description" content="Self-hosted, zero-CGO Go HTTP honeypot and tarpit with per-session canary tokens, stateful fake logins, zero-cost OpenAPI labyrinths, Prometheus metrics, and edge blocklist exporters." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Honeyloop - Self-Hosted Go HTTP Honeypot &amp; Tarpit" />
+  <meta property="og:description" content="Trap automated scanners and AI recon bots in sticky decoy loops while collecting clean Nginx, Caddy, Cloudflare, and CrowdSec blocklists." />
+  <meta property="og:image" content="./logo.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Honeyloop - Self-Hosted Go HTTP Honeypot &amp; Tarpit" />
+  <meta name="twitter:description" content="Zero-CGO Go HTTP honeypot and tarpit with canary tokens, endless labyrinths, Prometheus /metrics, and edge blocklist exporters." />
+  <meta name="twitter:image" content="./logo.png" />
   <link rel="icon" type="image/png" href="./favicon.png" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -503,9 +512,10 @@
             <h2 class="mt-1 text-2xl font-black text-white sm:text-3xl">Escape The Jar &amp; Run Your Own</h2>
             <p class="mt-1 text-sm text-slate-300">Zero external database. Zero CGO. Generates a random admin token automatically.</p>
           </div>
-          <div class="flex gap-2">
+          <div class="flex flex-wrap gap-2">
             <button id="tabBinaryBtn" type="button" class="rounded-lg bg-amber-500 px-3.5 py-2 font-mono text-xs font-bold text-slate-950">Local Binary</button>
             <button id="tabDockerBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-xs font-semibold text-slate-300 hover:border-amber-400">Docker Compose</button>
+            <button id="tabExportBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-xs font-semibold text-slate-300 hover:border-amber-400">Blocklists &amp; Metrics</button>
           </div>
         </div>
 
@@ -1173,29 +1183,38 @@ Content-Type: application/json
 ./honeyloop validate -c honeyloop.yaml
 ./honeyloop up -c honeyloop.yaml`,
         docker: `export HONEYLOOP_ADMIN_TOKEN="$(openssl rand -hex 24)"
-docker compose up --build -d`
+docker compose up --build -d`,
+        export: `# Export confirmed Tier 3 blocklists directly via CLI
+./honeyloop blocklist -c honeyloop.yaml --format nginx
+./honeyloop blocklist -c honeyloop.yaml --format caddy
+./honeyloop blocklist -c honeyloop.yaml --format cloudflare
+./honeyloop blocklist -c honeyloop.yaml --format crowdsec
+
+# Or pull live feeds & Prometheus metrics from the local admin API (:9090)
+curl -H "Authorization: Bearer $HONEYLOOP_ADMIN_TOKEN" "$ADMIN_BASE/blocklist.nginx"
+curl -H "Authorization: Bearer $HONEYLOOP_ADMIN_TOKEN" "$ADMIN_BASE/metrics"`
       };
 
       const deployCode = document.getElementById('deployCode');
       const tabBinaryBtn = document.getElementById('tabBinaryBtn');
       const tabDockerBtn = document.getElementById('tabDockerBtn');
+      const tabExportBtn = document.getElementById('tabExportBtn');
       const copyDeployBtn = document.getElementById('copyDeployBtn');
       let currentDeployTab = 'binary';
+
+      const deployActiveCls = 'rounded-lg bg-amber-500 px-3.5 py-2 font-mono text-xs font-bold text-slate-950';
+      const deployIdleCls = 'rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-xs font-semibold text-slate-300 hover:border-amber-400';
 
       function setDeployTab(tab) {
         currentDeployTab = tab;
         deployCode.textContent = deploySnippets[tab];
-        tabBinaryBtn.className =
-          tab === 'binary'
-            ? 'rounded-lg bg-amber-500 px-3.5 py-2 font-mono text-xs font-bold text-slate-950'
-            : 'rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-xs font-semibold text-slate-300 hover:border-amber-400';
-        tabDockerBtn.className =
-          tab === 'docker'
-            ? 'rounded-lg bg-amber-500 px-3.5 py-2 font-mono text-xs font-bold text-slate-950'
-            : 'rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2 font-mono text-xs font-semibold text-slate-300 hover:border-amber-400';
+        tabBinaryBtn.className = tab === 'binary' ? deployActiveCls : deployIdleCls;
+        tabDockerBtn.className = tab === 'docker' ? deployActiveCls : deployIdleCls;
+        tabExportBtn.className = tab === 'export' ? deployActiveCls : deployIdleCls;
       }
       tabBinaryBtn.addEventListener('click', () => setDeployTab('binary'));
       tabDockerBtn.addEventListener('click', () => setDeployTab('docker'));
+      tabExportBtn.addEventListener('click', () => setDeployTab('export'));
       setDeployTab('binary');
 
       copyDeployBtn.addEventListener('click', () => {
