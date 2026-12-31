@@ -269,6 +269,8 @@ var sensitivePaths = []struct {
 	{"/api-docs", "api_docs_probe"},
 	{"/auth/login", "auth_probe"},
 	{"/login", "auth_probe"},
+	{"/_hl_agent", "ai_agent_suspected"},
+	{"/.well-known/agent-verify", "ai_agent_suspected"},
 }
 
 var exploitPatterns = []struct {

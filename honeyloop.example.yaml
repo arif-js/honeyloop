@@ -20,6 +20,10 @@ server:
 persona:
   active: "saas-api"
   custom_dir: ""
+  # Optional host-based multi-persona routing (exact hosts and *.domain wildcards).
+  # host_map:
+  #   "admin.staging.internal": "admin-panel"
+  #   "*.mcp.staging.internal": "mcp-endpoint"
 
 filter:
   allowlist_ips:

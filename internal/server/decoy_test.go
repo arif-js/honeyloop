@@ -6,12 +6,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"honeyloop/internal/config"
+	"honeyloop/internal/enrich"
 	"honeyloop/internal/filter"
+	"honeyloop/internal/metrics"
 	"honeyloop/internal/persona"
 	"honeyloop/internal/responder"
 	"honeyloop/internal/session"
@@ -222,6 +225,153 @@ func TestDecoyCanaryReplayAndStatefulFakeLogin(t *testing.T) {
 	snapLogin, ok := sessions.Get("203.0.113.32", "bare-login-bot")
 	if !ok || snapLogin.Tier != 3 || !snapLogin.Authenticated {
 		t.Fatalf("expected first-hit POST /login to promote to Tier 3 authenticated session, got %+v", snapLogin)
+	}
+}
+
+func TestDecoyHostMapRoutingAIAgentTaggingAndZeroDowntimeReload(t *testing.T) {
+	customDir := t.TempDir()
+	initialCustom := `
+name: "saas-api"
+description: "Custom v1"
+routes:
+  - path: "/custom-ping"
+    methods: ["GET"]
+    status: 200
+    content_type: "text/plain"
+    body: "version-one"
+`
+	if err := os.WriteFile(filepath.Join(customDir, "saas-api.yaml"), []byte(initialCustom), 0o600); err != nil {
+		t.Fatalf("write custom persona: %v", err)
+	}
+
+	cfg := config.Default()
+	cfg.Tarpit.MinDelayMs = 1
+	cfg.Tarpit.MaxDelayMs = 2
+	cfg.Persona.CustomDir = customDir
+	cfg.Persona.HostMap = map[string]string{
+		"admin.staging.example": "admin-panel",
+		"*.mcp.staging.example": "mcp-endpoint",
+	}
+
+	reg, err := persona.LoadRegistry(customDir)
+	if err != nil {
+		t.Fatalf("LoadRegistry failed: %v", err)
+	}
+	activePersona, err := reg.Get(cfg.Persona.Active)
+	if err != nil {
+		t.Fatalf("Get persona failed: %v", err)
+	}
+	clf, err := filter.New(cfg)
+	if err != nil {
+		t.Fatalf("filter.New failed: %v", err)
+	}
+	sessions := session.NewStore(100, session.DefaultIdleTTL)
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	eng := responder.NewEngine(activePersona, cfg.LLM, nil, logger)
+	eng.SetRegistry(reg, cfg.Persona.HostMap, cfg.Persona.Active)
+	tp := responder.NewTarpit(cfg.Tarpit, 50)
+	st, err := storage.Open(filepath.Join(t.TempDir(), "reload.db"), logger)
+	if err != nil {
+		t.Fatalf("storage.Open failed: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	collector := metrics.New()
+	ds := NewDecoyServer(cfg, activePersona, clf, sessions, eng, tp, st, nil, logger)
+	ds.SetMetrics(collector)
+	h := ds.Handler()
+
+	// 1. Exact host_map routes to admin-panel.
+	reqAdmin := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqAdmin.Host = "admin.staging.example:8080"
+	reqAdmin.RemoteAddr = "203.0.113.50:10001"
+	reqAdmin.Header.Set("User-Agent", "probe-admin")
+	recAdmin := httptest.NewRecorder()
+	h.ServeHTTP(recAdmin, reqAdmin)
+	if !strings.Contains(recAdmin.Body.String(), "Operations Portal") {
+		t.Fatalf("expected admin-panel HTML for admin.staging.example, got %q", recAdmin.Body.String())
+	}
+	if snap, ok := sessions.Get("203.0.113.50", "probe-admin"); !ok || snap.Persona != "admin-panel" {
+		t.Fatalf("expected session persona admin-panel, got %+v", snap)
+	}
+
+	// 2. Wildcard host_map routes to mcp-endpoint.
+	reqMCP := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqMCP.Host = "edge.mcp.staging.example"
+	reqMCP.RemoteAddr = "203.0.113.51:10002"
+	reqMCP.Header.Set("User-Agent", "probe-mcp")
+	recMCP := httptest.NewRecorder()
+	h.ServeHTTP(recMCP, reqMCP)
+	if !strings.Contains(recMCP.Body.String(), "internal-agent-gateway") {
+		t.Fatalf("expected mcp-endpoint JSON for edge.mcp.staging.example, got %q", recMCP.Body.String())
+	}
+
+	// 3. AI-agent honey-links classify as Tier 3 with ai_agent_suspected and increment Prometheus counter.
+	for _, p := range []string{"/_hl_agent/schema", "/.well-known/agent-verify"} {
+		reqAI := httptest.NewRequest(http.MethodGet, p, nil)
+		reqAI.Host = "default.staging.example"
+		reqAI.RemoteAddr = "203.0.113.52:10003"
+		reqAI.Header.Set("User-Agent", "auto-agent/2.0")
+		recAI := httptest.NewRecorder()
+		h.ServeHTTP(recAI, reqAI)
+		if recAI.Code != http.StatusOK || !strings.Contains(recAI.Body.String(), "verification_pending") {
+			t.Fatalf("expected labyrinth agent trap JSON for %s, got %d %q", p, recAI.Code, recAI.Body.String())
+		}
+	}
+	snapAI, ok := sessions.Get("203.0.113.52", "auto-agent/2.0")
+	if !ok || snapAI.Tier != 3 || snapAI.CanaryToken == "" {
+		t.Fatalf("expected Tier 3 AI-agent session with canary token, got %+v", snapAI)
+	}
+	if !strings.Contains(collector.RenderPrometheus(0), "honeyloop_ai_agent_hits_total 2") {
+		t.Fatalf("expected honeyloop_ai_agent_hits_total 2, got:\n%s", collector.RenderPrometheus(0))
+	}
+
+	// 4. Zero-downtime reload updates custom persona + enricher while preserving active sessions and canaryIndex.
+	reqV1 := httptest.NewRequest(http.MethodGet, "/custom-ping", nil)
+	reqV1.Host = "default.staging.example"
+	reqV1.RemoteAddr = "203.0.113.53:10004"
+	recV1 := httptest.NewRecorder()
+	h.ServeHTTP(recV1, reqV1)
+	if strings.TrimSpace(recV1.Body.String()) != "version-one" {
+		t.Fatalf("expected version-one before reload, got %q", recV1.Body.String())
+	}
+
+	updatedCustom := strings.ReplaceAll(initialCustom, "version-one", "version-two")
+	if err := os.WriteFile(filepath.Join(customDir, "saas-api.yaml"), []byte(updatedCustom), 0o600); err != nil {
+		t.Fatalf("update custom persona: %v", err)
+	}
+	newReg, err := persona.LoadRegistry(customDir)
+	if err != nil {
+		t.Fatalf("reload LoadRegistry failed: %v", err)
+	}
+	cidrPath := filepath.Join(t.TempDir(), "geo.csv")
+	if err := os.WriteFile(cidrPath, []byte("203.0.113.0/24,DE,AS64512,TestISP\n"), 0o600); err != nil {
+		t.Fatalf("write cidr csv: %v", err)
+	}
+	newEnr, err := enrich.LoadCSV(cidrPath)
+	if err != nil {
+		t.Fatalf("LoadCSV failed: %v", err)
+	}
+	ds.Reload(newReg, newEnr)
+
+	reqV2 := httptest.NewRequest(http.MethodGet, "/custom-ping", nil)
+	reqV2.Host = "default.staging.example"
+	reqV2.RemoteAddr = "203.0.113.53:10005"
+	recV2 := httptest.NewRecorder()
+	h.ServeHTTP(recV2, reqV2)
+	if strings.TrimSpace(recV2.Body.String()) != "version-two" {
+		t.Fatalf("expected version-two after reload, got %q", recV2.Body.String())
+	}
+
+	// Pre-reload canary token must still correlate after reload.
+	reqReplay := httptest.NewRequest(http.MethodGet, "/probe?k="+snapAI.CanaryToken, nil)
+	reqReplay.RemoteAddr = "198.51.100.99:10006"
+	reqReplay.Header.Set("User-Agent", "post-reload-bot")
+	recReplay := httptest.NewRecorder()
+	h.ServeHTTP(recReplay, reqReplay)
+	snapReplay, ok := sessions.Get("198.51.100.99", "post-reload-bot")
+	if !ok || snapReplay.Tier != 3 {
+		t.Fatalf("expected pre-reload canary replay to escalate to Tier 3, got %+v", snapReplay)
 	}
 }
 

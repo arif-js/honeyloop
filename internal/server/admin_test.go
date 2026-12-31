@@ -223,3 +223,57 @@ func TestAdminEdgeExportersAndPrometheusMetrics(t *testing.T) {
 	}
 }
 
+func TestAdminReloadCSRFAndCallback(t *testing.T) {
+	adm, st := newTestAdmin(t)
+	defer func() { _ = st.Close() }()
+
+	reloads := 0
+	adm.SetReloadFunc(func() error {
+		reloads++
+		return nil
+	})
+	h := adm.Handler()
+
+	// Missing CSRF token must be rejected with 403.
+	reqBad := httptest.NewRequest(http.MethodPost, "/admin/reload", nil)
+	reqBad.Header.Set("X-Admin-Token", testAdminKey)
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF token, got %d", recBad.Code)
+	}
+	if reloads != 0 {
+		t.Fatalf("expected 0 reloads on rejected CSRF, got %d", reloads)
+	}
+
+	// Valid CSRF form POST redirects to /?reloaded=1.
+	formOK := url.Values{"csrf_token": {adm.csrfToken}}
+	reqOK := httptest.NewRequest(http.MethodPost, "/admin/reload", strings.NewReader(formOK.Encode()))
+	reqOK.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqOK.Header.Set("X-Admin-Token", testAdminKey)
+	reqOK.Header.Set("Sec-Fetch-Site", "same-origin")
+	recOK := httptest.NewRecorder()
+	h.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusSeeOther || recOK.Header().Get("Location") != "/?reloaded=1" {
+		t.Fatalf("expected 303 to /?reloaded=1, got %d (%q)", recOK.Code, recOK.Header().Get("Location"))
+	}
+	if reloads != 1 {
+		t.Fatalf("expected 1 reload, got %d", reloads)
+	}
+
+	// JSON Accept returns 200 JSON payload.
+	reqJSON := httptest.NewRequest(http.MethodPost, "/admin/reload", strings.NewReader(formOK.Encode()))
+	reqJSON.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqJSON.Header.Set("X-Admin-Token", testAdminKey)
+	reqJSON.Header.Set("Sec-Fetch-Site", "same-origin")
+	reqJSON.Header.Set("Accept", "application/json")
+	recJSON := httptest.NewRecorder()
+	h.ServeHTTP(recJSON, reqJSON)
+	if recJSON.Code != http.StatusOK || !strings.Contains(recJSON.Body.String(), `"ok":true`) {
+		t.Fatalf("expected 200 JSON ok:true, got %d %q", recJSON.Code, recJSON.Body.String())
+	}
+	if reloads != 2 {
+		t.Fatalf("expected 2 reloads, got %d", reloads)
+	}
+}
+

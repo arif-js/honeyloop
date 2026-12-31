@@ -28,6 +28,7 @@ type AdminServer struct {
 	store     *storage.Store
 	engine    *responder.Engine
 	metrics   *metrics.Collector
+	reloadFn  func() error
 	logger    *slog.Logger
 	tmpls     map[string]*template.Template
 	feedTpl   *template.Template
@@ -85,6 +86,11 @@ func (a *AdminServer) SetMetrics(m *metrics.Collector) {
 	}
 }
 
+// SetReloadFunc attaches a zero-downtime reload callback triggered via POST /admin/reload.
+func (a *AdminServer) SetReloadFunc(fn func() error) {
+	a.reloadFn = fn
+}
+
 // Handler returns the token-protected admin http.Handler.
 func (a *AdminServer) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -98,6 +104,7 @@ func (a *AdminServer) Handler() http.Handler {
 	mux.HandleFunc("GET /sessions/{id}", a.handleTranscript)
 	mux.HandleFunc("GET /blocklist", a.handleBlocklistPage)
 	mux.HandleFunc("POST /blocklist/remove", a.handleBlocklistRemove)
+	mux.HandleFunc("POST /admin/reload", a.handleReload)
 
 	mux.HandleFunc("GET /blocklist.txt", a.handleBlocklistTxt)
 	mux.HandleFunc("GET /blocklist.nginx", a.handleBlocklistNginx)
@@ -208,8 +215,40 @@ func (a *AdminServer) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"DailyLLMCalls": dailyLLM,
 		"MaxDailyLLM":   a.cfg.LLM.MaxCallsPerDay,
 		"RecentEvents":  recent,
+		"CSRFToken":     a.csrfToken,
+		"ReloadEnabled": a.reloadFn != nil,
+		"Reloaded":      r.URL.Query().Get("reloaded") == "1",
+		"ReloadError":   r.URL.Query().Get("reload_error") == "1",
 	}
 	a.renderPage(w, "overview", data)
+}
+
+func (a *AdminServer) handleReload(w http.ResponseWriter, r *http.Request) {
+	if !a.checkSameOriginAndCSRF(r) {
+		http.Error(w, "forbidden: invalid origin or csrf token", http.StatusForbidden)
+		return
+	}
+	if a.reloadFn == nil {
+		http.Error(w, "reload not configured", http.StatusNotImplemented)
+		return
+	}
+	err := a.reloadFn()
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+		return
+	}
+	if err != nil {
+		a.logger.Error("admin_reload_failed", "error", err)
+		http.Redirect(w, r, "/?reload_error=1", http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, "/?reloaded=1", http.StatusSeeOther)
 }
 
 func (a *AdminServer) handleFeedPartial(w http.ResponseWriter, r *http.Request) {

@@ -10,9 +10,9 @@ routes:
     methods: ["GET"]
     status: 200
     content_type: "text/plain"
-    breadcrumbs: ["/metrics", "/ci/status"]
+    breadcrumbs: ["/metrics", "/ci/status", "/.well-known/agent-verify"]
     body: |
-      stg-eu-west-02 build runner ready (status: /ci/status)
+      stg-eu-west-02 build runner ready (status: /ci/status, verify: /.well-known/agent-verify)
   - path: "/.git/config"
     methods: ["GET"]
     status: 200

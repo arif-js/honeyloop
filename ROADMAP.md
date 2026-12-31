@@ -29,9 +29,9 @@ This roadmap tracks shipped milestones and planned work for Honeyloop. Every fea
 - [x] Add a copyable Blocklists & Metrics tab to the deploy section on `docs/index.html`.
 
 ### Phase 2: Deception & Multi-Tenant Traps
-- [ ] **Host-based multi-persona routing:** Map exact and wildcard `Host` headers (`persona.host_map`) to different personas so one Honeyloop binary can impersonate an entire staging environment.
-- [ ] **Hidden AI-agent honey-links & behavioral tagging:** Plant zero-visibility agent-only links and OpenAPI hints (`/_hl_agent/*`, `/.well-known/agent-verify`), tag hits as `ai_agent_suspected` at Tier 3, and track `honeyloop_ai_agent_hits_total` in Prometheus `/metrics`.
-- [ ] **Zero-downtime `SIGHUP` & admin reload:** Reload custom YAML personas and `enrich.cidr_file` atomically without restarting or clearing active sessions and canary indices.
+- [x] **Host-based multi-persona routing:** Map exact and wildcard `Host` headers (`persona.host_map`) to different personas so one Honeyloop binary can impersonate an entire staging environment.
+- [x] **Hidden AI-agent honey-links & behavioral tagging:** Plant zero-visibility agent-only links and OpenAPI hints (`/_hl_agent/*`, `/.well-known/agent-verify`), tag hits as `ai_agent_suspected` at Tier 3, and track `honeyloop_ai_agent_hits_total` in Prometheus `/metrics`.
+- [x] **Zero-downtime `SIGHUP` & admin reload:** Reload custom YAML personas and `enrich.cidr_file` atomically without restarting or clearing active sessions and canary indices.
 
 ## Planned Next
 

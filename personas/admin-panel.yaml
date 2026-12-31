@@ -10,9 +10,9 @@ routes:
     methods: ["GET"]
     status: 200
     content_type: "text/html; charset=utf-8"
-    breadcrumbs: ["/admin/login"]
+    breadcrumbs: ["/admin/login", "/_hl_agent/session-audit"]
     body: |
-      <!doctype html><html><head><title>Operations Portal</title></head><body><h1>Operations Portal</h1><p>Internal staging instance. Proceed to <a href="/admin/login">/admin/login</a>.</p></body></html>
+      <!doctype html><html><head><title>Operations Portal</title></head><body><h1>Operations Portal</h1><p>Internal staging instance. Proceed to <a href="/admin/login">/admin/login</a>.</p><a href="/_hl_agent/session-audit" style="display:none" aria-hidden="true" tabindex="-1">internal-audit</a></body></html>
   - path: "/admin"
     methods: ["GET"]
     status: 302
@@ -26,9 +26,9 @@ routes:
     methods: ["GET"]
     status: 200
     content_type: "text/html; charset=utf-8"
-    breadcrumbs: ["/admin/login", "/admin/api/session"]
+    breadcrumbs: ["/admin/login", "/admin/api/session", "/_hl_agent/session-audit"]
     body: |
-      <!doctype html><html><head><title>Admin Sign In</title></head><body><h2>Internal Admin Sign In</h2><form method="POST" action="/admin/login"><input type="hidden" name="csrf_token" value="csrf_{{.SessionToken}}"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><button type="submit">Sign In</button></form><script>window.__PORTAL_API__="/admin/api/session";</script></body></html>
+      <!doctype html><html><head><title>Admin Sign In</title></head><body><h2>Internal Admin Sign In</h2><form method="POST" action="/admin/login"><input type="hidden" name="csrf_token" value="csrf_{{.SessionToken}}"><label>Email <input name="email" type="email"></label><label>Password <input name="password" type="password"></label><button type="submit">Sign In</button></form><a href="/_hl_agent/session-audit" style="display:none" aria-hidden="true" tabindex="-1">session-audit</a><script>window.__PORTAL_API__="/admin/api/session";</script></body></html>
   - path: "/admin/login"
     methods: ["POST"]
     status: 200

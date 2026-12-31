@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"honeyloop/internal/alert"
@@ -30,6 +32,7 @@ const (
 // DecoyServer serves the public catch-all honeypot listener.
 type DecoyServer struct {
 	cfg        *config.Config
+	reloadMu   sync.RWMutex
 	persona    *persona.Persona
 	classifier *filter.Classifier
 	sessions   *session.Store
@@ -100,7 +103,40 @@ func (d *DecoyServer) SetMetrics(m *metrics.Collector) {
 
 // SetEnricher attaches an offline GeoIP/ASN CIDR enricher.
 func (d *DecoyServer) SetEnricher(e *enrich.Enricher) {
+	d.reloadMu.Lock()
 	d.enricher = e
+	d.reloadMu.Unlock()
+}
+
+// Reload atomically updates the loaded persona registry and CIDR enricher without
+// resetting active in-memory sessions or canary token indices.
+func (d *DecoyServer) Reload(reg *persona.Registry, enricher *enrich.Enricher) {
+	if d.engine != nil && reg != nil {
+		d.engine.Reload(reg)
+	}
+	d.reloadMu.Lock()
+	if reg != nil && d.cfg != nil {
+		if p, err := reg.Get(d.cfg.Persona.Active); err == nil && p != nil {
+			d.persona = p
+		}
+	}
+	d.enricher = enricher
+	d.reloadMu.Unlock()
+}
+
+func (d *DecoyServer) resolvePersonaName(host string) string {
+	if d.engine != nil {
+		if p := d.engine.ResolvePersona(host); p != nil {
+			return p.Name
+		}
+	}
+	d.reloadMu.RLock()
+	p := d.persona
+	d.reloadMu.RUnlock()
+	if p != nil {
+		return p.Name
+	}
+	return ""
 }
 
 // SetCloudflarePusher attaches an optional Cloudflare Custom IP List pusher.
@@ -190,6 +226,12 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if slices.Contains(classification.Tags, "ai_agent_suspected") {
+		d.metrics.IncAIAgentHit()
+	}
+
+	personaName := d.resolvePersonaName(r.Host)
+
 	// Wait in tarpit BEFORE invoking the responder/LLM so scanners that disconnect
 	// during the delay never burn an LLM call.
 	var delayMs int64
@@ -198,7 +240,7 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 		delayMs, stayed = d.tarpit.Wait(r.Context())
 		d.metrics.AddTarpitMs(delayMs)
 		if !stayed {
-			snap := d.sessions.Record(clientIP, userAgent, d.persona.Name, int(classification.Tier), classification.Tags, r.Method, r.URL.Path, 499, delayMs, false, nil)
+			snap := d.sessions.Record(clientIP, userAgent, personaName, int(classification.Tier), classification.Tags, r.Method, r.URL.Path, 499, delayMs, false, nil)
 			d.recordTelemetry(snap, classification, r, bodySnippet, responder.Result{Source: responder.SourceTemplate}, 499, delayMs, canaryOriginIP)
 			return
 		}
@@ -212,7 +254,7 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 
 	// Stateful fake login trap: issue fake JWT & session cookie on login POSTs.
 	if isLoginTrap {
-		fakeJWT, sessionToken = d.sessions.MarkAuthenticated(clientIP, userAgent, d.persona.Name)
+		fakeJWT, sessionToken = d.sessions.MarkAuthenticated(clientIP, userAgent, personaName)
 		authenticated = true
 		if snap, ok := d.sessions.Get(clientIP, userAgent); ok && snap.CanaryToken != "" {
 			canaryToken = snap.CanaryToken
@@ -222,7 +264,7 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 
 	if canaryToken == "" || sessionToken == "" {
 		// Initialize session token + canary token without double-counting RequestCount or RecentRequests.
-		tok, canary := d.sessions.EnsureSession(clientIP, userAgent, d.persona.Name, int(classification.Tier))
+		tok, canary := d.sessions.EnsureSession(clientIP, userAgent, personaName, int(classification.Tier))
 		if sessionToken == "" {
 			sessionToken = tok
 		}
@@ -288,7 +330,7 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 	snap := d.sessions.Record(
 		clientIP,
 		userAgent,
-		d.persona.Name,
+		personaName,
 		int(classification.Tier),
 		classification.Tags,
 		r.Method,
@@ -307,7 +349,7 @@ func (d *DecoyServer) serveDecoy(w http.ResponseWriter, r *http.Request) {
 		"tier", snap.Tier,
 		"reason", classification.Reason,
 		"source", string(res.Source),
-		"persona", d.persona.Name,
+		"persona", personaName,
 		"method", r.Method,
 		"path", r.URL.Path,
 		"status", res.Status,
@@ -328,8 +370,11 @@ func (d *DecoyServer) recordTelemetry(
 ) {
 	now := time.Now().UTC()
 	var country, asnOrg string
-	if d.enricher != nil {
-		info := d.enricher.Lookup(snap.IP)
+	d.reloadMu.RLock()
+	enr := d.enricher
+	d.reloadMu.RUnlock()
+	if enr != nil {
+		info := enr.Lookup(snap.IP)
 		country = info.Country
 		asnOrg = strings.TrimSpace(strings.TrimSpace(info.ASN + " " + info.Org))
 	}

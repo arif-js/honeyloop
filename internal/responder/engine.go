@@ -65,7 +65,11 @@ type cacheEntry struct {
 // Engine coordinates deterministic persona templates, infinite labyrinth routes,
 // memory + SQLite response caching, and cost-guarded LLM fallback.
 type Engine struct {
+	personaMu        sync.RWMutex
 	persona          *persona.Persona
+	registry         *persona.Registry
+	hostMap          map[string]string
+	activeName       string
 	cfg              config.LLMConfig
 	provider         LLMProvider
 	logger           *slog.Logger
@@ -87,8 +91,13 @@ func NewEngine(activePersona *persona.Persona, cfg config.LLMConfig, provider LL
 	if cfg.Enabled && provider == nil {
 		provider = NewHTTPProvider(cfg)
 	}
+	activeName := ""
+	if activePersona != nil {
+		activeName = activePersona.Name
+	}
 	return &Engine{
 		persona:          activePersona,
+		activeName:       activeName,
 		cfg:              cfg,
 		provider:         provider,
 		logger:           logger,
@@ -96,6 +105,57 @@ func NewEngine(activePersona *persona.Persona, cfg config.LLMConfig, provider LL
 		now:              time.Now,
 		cache:            make(map[string]cacheEntry),
 	}
+}
+
+// SetRegistry attaches a persona registry and host routing map for multi-tenant persona dispatch.
+func (e *Engine) SetRegistry(reg *persona.Registry, hostMap map[string]string, activeName string) {
+	e.personaMu.Lock()
+	defer e.personaMu.Unlock()
+	e.registry = reg
+	if len(hostMap) > 0 {
+		cp := make(map[string]string, len(hostMap))
+		for k, v := range hostMap {
+			cp[k] = v
+		}
+		e.hostMap = cp
+	} else {
+		e.hostMap = nil
+	}
+	if activeName != "" {
+		e.activeName = activeName
+	}
+	if reg != nil && e.activeName != "" {
+		if p, err := reg.Get(e.activeName); err == nil {
+			e.persona = p
+		}
+	}
+}
+
+// Reload atomically swaps the loaded persona registry without dropping active sessions or quotas.
+func (e *Engine) Reload(reg *persona.Registry) {
+	if reg == nil {
+		return
+	}
+	e.personaMu.Lock()
+	e.registry = reg
+	if e.activeName != "" {
+		if p, err := reg.Get(e.activeName); err == nil {
+			e.persona = p
+		}
+	}
+	e.personaMu.Unlock()
+}
+
+// ResolvePersona selects the persona matching the request Host header, falling back to the default active persona.
+func (e *Engine) ResolvePersona(host string) *persona.Persona {
+	e.personaMu.RLock()
+	defer e.personaMu.RUnlock()
+	if e.registry != nil {
+		if p, err := e.registry.ResolveForHost(host, e.hostMap, e.activeName); err == nil && p != nil {
+			return p
+		}
+	}
+	return e.persona
 }
 
 // SetLabyrinthEnabled toggles the zero-cost infinite labyrinth generator.
@@ -110,7 +170,8 @@ func (e *Engine) SetPersistentCache(c PersistentCache) {
 
 // Respond executes: Template Match -> Labyrinth -> Cache (Memory + Persistent) -> Optional Cost-Guarded LLM -> Persona Default.
 func (e *Engine) Respond(ctx context.Context, rc RequestContext) Result {
-	rendered := e.persona.Render(rc.Method, rc.Path, persona.TemplateData{
+	active := e.ResolvePersona(rc.Host)
+	rendered := active.Render(rc.Method, rc.Path, persona.TemplateData{
 		SessionToken:  rc.SessionToken,
 		CanaryToken:   rc.CanaryToken,
 		Authenticated: rc.Authenticated,
@@ -142,7 +203,7 @@ func (e *Engine) Respond(ctx context.Context, rc RequestContext) Result {
 
 	// Only Tier 3 attackers with LLM enabled can reach cache / LLM generation.
 	if rc.Tier >= 3 && e.cfg.Enabled && e.provider != nil {
-		cacheKey := makeCacheKey(e.persona.Name, rc.Method, rc.Path, rc.AttackTags)
+		cacheKey := makeCacheKey(active.Name, rc.Method, rc.Path, rc.AttackTags)
 
 		// Step B: Check in-memory and persistent response cache.
 		if cached, ok := e.getCache(ctx, cacheKey); ok {
@@ -164,9 +225,9 @@ func (e *Engine) Respond(ctx context.Context, rc RequestContext) Result {
 			}
 			llmCtx, cancel := context.WithTimeout(ctx, timeout)
 			out, err := e.provider.Generate(llmCtx, PromptInput{
-				PersonaName:        e.persona.Name,
-				PersonaDescription: e.persona.Description,
-				SystemPrompt:       e.persona.SystemPrompt,
+				PersonaName:        active.Name,
+				PersonaDescription: active.Description,
+				SystemPrompt:       active.SystemPrompt,
 				Method:             rc.Method,
 				Path:               rc.Path,
 				Query:              rc.Query,

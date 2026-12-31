@@ -19,6 +19,7 @@ type Collector struct {
 	labyrinthHits  atomic.Int64
 	canaryReplays  atomic.Int64
 	fakeAuthLogins atomic.Int64
+	aiAgentHits    atomic.Int64
 }
 
 // New creates a zeroed Prometheus metrics collector.
@@ -87,6 +88,12 @@ func (c *Collector) IncFakeAuthLogin() {
 	}
 }
 
+func (c *Collector) IncAIAgentHit() {
+	if c != nil {
+		c.aiAgentHits.Add(1)
+	}
+}
+
 // RenderPrometheus formats all counters and gauges in Prometheus text exposition format (0.0.4).
 func (c *Collector) RenderPrometheus(blocklistEntries int) string {
 	var b strings.Builder
@@ -118,6 +125,10 @@ func (c *Collector) RenderPrometheus(blocklistEntries int) string {
 	b.WriteString("# HELP honeyloop_fake_auth_logins_total Number of stateful fake login traps triggered.\n")
 	b.WriteString("# TYPE honeyloop_fake_auth_logins_total counter\n")
 	fmt.Fprintf(&b, "honeyloop_fake_auth_logins_total %d\n", c.fakeAuthLogins.Load())
+
+	b.WriteString("# HELP honeyloop_ai_agent_hits_total Number of requests hitting hidden AI-agent honey-links.\n")
+	b.WriteString("# TYPE honeyloop_ai_agent_hits_total counter\n")
+	fmt.Fprintf(&b, "honeyloop_ai_agent_hits_total %d\n", c.aiAgentHits.Load())
 
 	b.WriteString("# HELP honeyloop_blocklist_entries Current active IPs in the confirmed blocklist.\n")
 	b.WriteString("# TYPE honeyloop_blocklist_entries gauge\n")

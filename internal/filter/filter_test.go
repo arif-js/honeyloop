@@ -140,6 +140,18 @@ func TestClassifyTiersAndFCrDNSVerification(t *testing.T) {
 			hitBreadcrumb: true,
 			wantTier:      Tier3Attacker,
 		},
+		{
+			name:     "hidden AI-agent honey-link promotes immediately to Tier 3",
+			ip:       "203.0.113.41",
+			path:     "/_hl_agent/schema",
+			wantTier: Tier3Attacker,
+		},
+		{
+			name:     "well-known agent-verify promotes immediately to Tier 3",
+			ip:       "203.0.113.42",
+			path:     "/.well-known/agent-verify",
+			wantTier: Tier3Attacker,
+		},
 	}
 
 	for _, tc := range cases {
@@ -147,6 +159,11 @@ func TestClassifyTiersAndFCrDNSVerification(t *testing.T) {
 			res := c.Classify(tc.ip, "GET", tc.path, tc.query, tc.ua, tc.body, tc.priorHits, tc.hitBreadcrumb)
 			if res.Tier != tc.wantTier {
 				t.Fatalf("got tier %d (%s), want %d", res.Tier, res.Reason, tc.wantTier)
+			}
+			if tc.path == "/_hl_agent/schema" || tc.path == "/.well-known/agent-verify" {
+				if res.Reason != "ai_agent_suspected" {
+					t.Fatalf("expected reason ai_agent_suspected, got %q (tags=%v)", res.Reason, res.Tags)
+				}
 			}
 		})
 	}

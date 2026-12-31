@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -143,6 +144,68 @@ func (r *Registry) Names() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// ValidateHostMap verifies that every persona named in hostMap exists in the registry.
+func (r *Registry) ValidateHostMap(hostMap map[string]string) error {
+	for hostPattern, name := range hostMap {
+		if _, err := r.Get(name); err != nil {
+			return fmt.Errorf("persona.host_map[%q]: %w", hostPattern, err)
+		}
+	}
+	return nil
+}
+
+// ResolveForHost resolves the persona for an incoming HTTP Host header using exact
+// matches first, then the most specific wildcard (*.domain.com) match, falling back
+// to the configured default persona name.
+func (r *Registry) ResolveForHost(host string, hostMap map[string]string, fallback string) (*Persona, error) {
+	normHost := normalizeHost(host)
+	if normHost != "" && len(hostMap) > 0 {
+		var bestWildcardSuffix string
+		var bestWildcardPersona string
+
+		for rawPattern, targetName := range hostMap {
+			pat := normalizeHost(rawPattern)
+			if pat == "" {
+				continue
+			}
+			if !strings.HasPrefix(pat, "*.") {
+				if normHost == pat {
+					if p, err := r.Get(targetName); err == nil {
+						return p, nil
+					}
+				}
+				continue
+			}
+			suffix := pat[1:] // ".example.com"
+			if strings.HasSuffix(normHost, suffix) && len(normHost) > len(suffix) {
+				if len(suffix) > len(bestWildcardSuffix) {
+					bestWildcardSuffix = suffix
+					bestWildcardPersona = targetName
+				}
+			}
+		}
+
+		if bestWildcardPersona != "" {
+			if p, err := r.Get(bestWildcardPersona); err == nil {
+				return p, nil
+			}
+		}
+	}
+	return r.Get(fallback)
+}
+
+func normalizeHost(h string) string {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return ""
+	}
+	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
+		h = hostOnly
+	}
+	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+	return h
 }
 
 // Parse unmarshals a persona YAML definition and precompiles all trusted templates.

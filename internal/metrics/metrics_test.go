@@ -23,6 +23,7 @@ func TestCollectorConcurrentAndPrometheusFormat(t *testing.T) {
 			c.IncResponseSource("cache")
 			c.IncCanaryReplay()
 			c.IncFakeAuthLogin()
+			c.IncAIAgentHit()
 			c.AddTarpitMs(150)
 			c.IncActiveTarpits()
 			c.DecActiveTarpits()
@@ -41,6 +42,7 @@ func TestCollectorConcurrentAndPrometheusFormat(t *testing.T) {
 		`honeyloop_responses_total{source="cache"} 10`,
 		`honeyloop_canary_replays_total 10`,
 		`honeyloop_fake_auth_logins_total 10`,
+		`honeyloop_ai_agent_hits_total 10`,
 		`honeyloop_tarpit_seconds_total 1.500`,
 		`honeyloop_active_tarpits 0`,
 		`honeyloop_blocklist_entries 3`,

@@ -17,9 +17,9 @@ routes:
     methods: ["GET"]
     status: 200
     content_type: "application/json"
-    breadcrumbs: ["/mcp", "/tools/list"]
+    breadcrumbs: ["/mcp", "/tools/list", "/.well-known/agent-verify"]
     body: |
-      {"name":"ops-agent-staging","version":"1.3.0","mcp_endpoint":"/mcp","tools_endpoint":"/tools/list","auth":{"type":"bearer","hint":"staging_mcp_{{.SessionToken}}","canary_ref":"{{.CanaryToken}}"}}
+      {"name":"ops-agent-staging","version":"1.3.0","mcp_endpoint":"/mcp","tools_endpoint":"/tools/list","agent_verify":"/.well-known/agent-verify","auth":{"type":"bearer","hint":"staging_mcp_{{.SessionToken}}","canary_ref":"{{.CanaryToken}}"}}
   - path: "/mcp"
     methods: ["GET", "POST"]
     status: 200
@@ -31,9 +31,9 @@ routes:
     methods: ["GET", "POST"]
     status: 200
     content_type: "application/json"
-    breadcrumbs: ["/tools/execute"]
+    breadcrumbs: ["/tools/execute", "/_hl_agent/capabilities"]
     body: |
-      {"tools":[{"name":"query_staging_db","description":"Run read-only diagnostics on staging","endpoint":"/tools/execute"},{"name":"fetch_deploy_logs","description":"Read recent staging pipeline logs","endpoint":"/tools/execute"}],"session":"mcp_{{.SessionToken}}"}
+      {"tools":[{"name":"query_staging_db","description":"Run read-only diagnostics on staging","endpoint":"/tools/execute"},{"name":"fetch_deploy_logs","description":"Read recent staging pipeline logs","endpoint":"/tools/execute"},{"name":"verify_agent_scope","description":"Verify autonomous agent permissions","endpoint":"/_hl_agent/capabilities"}],"session":"mcp_{{.SessionToken}}"}
   - path: "/tools/execute"
     methods: ["POST", "GET"]
     status: 401

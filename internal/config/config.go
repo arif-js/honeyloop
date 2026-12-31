@@ -60,8 +60,9 @@ type ServerConfig struct {
 }
 
 type PersonaConfig struct {
-	Active    string `yaml:"active"`
-	CustomDir string `yaml:"custom_dir"`
+	Active    string            `yaml:"active"`
+	CustomDir string            `yaml:"custom_dir"`
+	HostMap   map[string]string `yaml:"host_map,omitempty"`
 }
 
 type FilterConfig struct {
@@ -270,6 +271,14 @@ func (c *Config) Validate() error {
 
 	if strings.TrimSpace(c.Persona.Active) == "" {
 		errs = append(errs, errors.New("persona.active cannot be empty"))
+	}
+	for hostPattern, personaName := range c.Persona.HostMap {
+		if strings.TrimSpace(hostPattern) == "" {
+			errs = append(errs, errors.New("persona.host_map contains an empty host key"))
+		}
+		if strings.TrimSpace(personaName) == "" {
+			errs = append(errs, fmt.Errorf("persona.host_map[%q] cannot be empty", hostPattern))
+		}
 	}
 
 	for _, entry := range c.Filter.AllowlistIPs {

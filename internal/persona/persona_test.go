@@ -95,3 +95,48 @@ routes:
 		t.Fatalf("unexpected custom render: %+v", res)
 	}
 }
+
+func TestResolveForHostExactWildcardAndFallback(t *testing.T) {
+	reg, err := LoadRegistry("")
+	if err != nil {
+		t.Fatalf("LoadRegistry failed: %v", err)
+	}
+
+	hostMap := map[string]string{
+		"admin.staging.example":     "admin-panel",
+		"*.staging.example":         "devops-staging",
+		"*.mcp.staging.example":     "mcp-endpoint",
+		"exact.mcp.staging.example": "saas-api",
+	}
+
+	if err := reg.ValidateHostMap(hostMap); err != nil {
+		t.Fatalf("expected valid hostMap, got error: %v", err)
+	}
+	if err := reg.ValidateHostMap(map[string]string{"bad.example": "does-not-exist"}); err == nil {
+		t.Fatalf("expected ValidateHostMap to fail for unknown persona")
+	}
+
+	cases := []struct {
+		host string
+		want string
+	}{
+		{"admin.staging.example", "admin-panel"},
+		{"ADMIN.STAGING.EXAMPLE:8080", "admin-panel"},
+		{"ci.staging.example", "devops-staging"},
+		{"agent1.mcp.staging.example:443", "mcp-endpoint"},
+		{"exact.mcp.staging.example", "saas-api"},
+		{"staging.example", "saas-api"}, // wildcard *.staging.example does not match bare apex
+		{"unknown.other.org", "saas-api"},
+		{"", "saas-api"},
+	}
+
+	for _, tc := range cases {
+		p, err := reg.ResolveForHost(tc.host, hostMap, "saas-api")
+		if err != nil {
+			t.Fatalf("ResolveForHost(%q) failed: %v", tc.host, err)
+		}
+		if p.Name != tc.want {
+			t.Fatalf("ResolveForHost(%q) = %q, want %q", tc.host, p.Name, tc.want)
+		}
+	}
+}

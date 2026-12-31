@@ -9,11 +9,12 @@ Honeyloop is an open-source, self-hosted dynamic HTTP honeypot and tarpit writte
 ## Core Features
 
 - **Single zero-CGO static binary** with pure-Go SQLite (`modernc.org/sqlite`) and an embedded live dashboard.
-- **4 built-in decoy personas:** `saas-api`, `admin-panel`, `devops-staging`, and `mcp-endpoint`, plus custom YAML persona support.
-- **3-tier request filter:** Allowlist bypass (Tier 1), quiet background noise logging (Tier 2), and full stateful trapping, alerts, and blocklisting (Tier 3).
+- **4 built-in decoy personas + multi-tenant host routing:** `saas-api`, `admin-panel`, `devops-staging`, and `mcp-endpoint`, plus custom YAML personas and `persona.host_map` exact/wildcard `Host` routing so one binary can impersonate an entire staging environment.
+- **3-tier request filter & AI-agent honey-links:** Allowlist bypass (Tier 1), quiet background noise logging (Tier 2), and full stateful trapping, alerts, and blocklisting (Tier 3). Planted zero-visibility agent honey-links (`/_hl_agent/*`, `/.well-known/agent-verify`) tag hits as `ai_agent_suspected` and increment `honeyloop_ai_agent_hits_total`.
 - **Per-session canary tokens & stateful fake logins:** Plants unique `hlk_*` canary tokens per session (instant Tier 3 escalation and cross-IP replay correlation when reused) and issues fake `hl_session` cookies and JWTs on decoy login routes to unlock deeper fake authenticated responses.
 - **Zero-cost infinite labyrinth & persistent LLM cache:** Traps crawlers and AI agents in endless OpenAPI specs, paginated JSON feeds, and recursive HTML directory listings at zero LLM cost. Optional AI-adaptive mode (Ollama, OpenAI, Anthropic) caches responses in SQLite across restarts with hard per-IP and daily call caps.
 - **Bounded context-aware tarpit:** Holds attacking scanners in configurable jittered delays or slow-drip responses without exhausting host memory or goroutines.
+- **Zero-downtime reloads:** Send `SIGHUP` or click **Reload Personas & GeoIP** (`POST /admin/reload`, CSRF-protected) on `:9090` to atomically reload custom YAML personas and `enrich.cidr_file` without restarting or clearing active sessions and canary indices.
 - **Observability, enrichment & edge exporters (`127.0.0.1:9090`):** Token-protected live dashboard, Prometheus `/metrics`, offline CSV CIDR GeoIP/ASN enrichment, optional async Cloudflare Custom IP List sync, and `/blocklist.txt`, `/blocklist.nginx`, `/blocklist.caddy`, `/blocklist.cloudflare`, `/blocklist.crowdsec`, and `/blocklist.json` exports.
 
 ## Quickstart (Local Binary)

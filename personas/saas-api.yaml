@@ -11,18 +11,19 @@ routes:
     status: 200
     content_type: "application/json"
     body: |
-      {"service":"billing-api-staging","version":"2.14.3","status":"ok","docs":"/openapi.json"}
+      {"service":"billing-api-staging","version":"2.14.3","status":"ok","docs":"/openapi.json","agent_verify":"/.well-known/agent-verify"}
   - path: "/robots.txt"
     methods: ["GET"]
     status: 200
     content_type: "text/plain"
-    breadcrumbs: ["/v2/internal/status", "/api/v1/auth/login", "/openapi.json"]
+    breadcrumbs: ["/v2/internal/status", "/api/v1/auth/login", "/openapi.json", "/_hl_agent/schema"]
     body: |
       User-agent: *
       Disallow: /v2/internal/status
       Disallow: /api/v1/auth/login
       Disallow: /openapi.json
       Disallow: /files/archive/2025
+      Disallow: /_hl_agent/schema
   - path: "/.env"
     methods: ["GET"]
     status: 200

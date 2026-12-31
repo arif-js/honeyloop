@@ -51,15 +51,15 @@ HONEYLOOP_ADMIN_TOKEN="$(openssl rand -hex 24)" docker compose up --build -d
 
 - `cmd/honeyloop/`: CLI entrypoint (`init`, `up`, `validate`, `blocklist`, `version` / `--version` / `-v`) with build-time `-ldflags` version injection.
 - `internal/config/`: YAML config structs, safe defaults, random token generation (`init`), `HONEYLOOP_*` environment overrides, and validation.
-- `internal/filter/`: CIDR allowlist, forward-confirmed reverse DNS crawler verification (opt-in via `ignore_verified_crawlers`), exploit/probe signature matcher, and 3-tier classification (Tier 1 Allowlist, Tier 2 Noise, Tier 3 Active Attacker).
-- `internal/persona/`: YAML persona loader and `//go:embed` built-in personas (`saas-api`, `admin-panel`, `devops-staging`, `mcp-endpoint`).
+- `internal/filter/`: CIDR allowlist, forward-confirmed reverse DNS crawler verification (opt-in via `ignore_verified_crawlers`), exploit/probe and AI-agent honey-link (`/_hl_agent/*`, `/.well-known/agent-verify`) signature matcher, and 3-tier classification (Tier 1 Allowlist, Tier 2 Noise, Tier 3 Active Attacker).
+- `internal/persona/`: YAML persona loader, `//go:embed` built-in personas (`saas-api`, `admin-panel`, `devops-staging`, `mcp-endpoint`), and exact/wildcard `persona.host_map` host resolution.
 - `internal/session/`: bounded thread-safe in-memory LRU session store (default max 10,000 active sessions, 2h idle TTL) with per-IP hit/LLM counters, planted breadcrumb tracking, per-session `hlk_*` canary tokens with cross-IP replay detection, and stateful fake login / synthetic JWT tracking.
-- `internal/responder/`: deterministic `text/template` engine, zero-cost infinite labyrinth generator (OpenAPI, endless pagination, recursive HTML directories), optional LLM clients (Ollama, OpenAI, Anthropic), in-memory + persistent SQLite response cache, per-IP and daily call caps, and context-aware tarpit delay/drip writer.
+- `internal/responder/`: deterministic `text/template` engine with thread-safe multi-persona dispatch and atomic `Reload`, zero-cost infinite labyrinth generator (OpenAPI, endless pagination, recursive HTML directories, AI-agent honey-traps), optional LLM clients (Ollama, OpenAI, Anthropic), in-memory + persistent SQLite response cache, per-IP and daily call caps, and context-aware tarpit delay/drip writer.
 - `internal/storage/`: pure-Go SQLite schema (`sessions`, `events`, `blocklist`, `llm_cache`), WAL mode setup, idempotent column migrations, UTF-8 safe field truncation, canonical IP validation, async write worker, and startup + periodic retention pruning.
-- `internal/metrics/`: zero-dependency atomic Prometheus metrics collector rendered at `/metrics` on `:9090`.
+- `internal/metrics/`: zero-dependency atomic Prometheus metrics collector rendered at `/metrics` on `:9090` (including `honeyloop_ai_agent_hits_total`).
 - `internal/enrich/`: zero-network offline CSV CIDR-to-Country/ASN lookup with longest-prefix matching.
 - `internal/alert/`: buffered non-blocking webhook dispatcher (Slack, Discord, generic JSON) with per-IP cooldown deduplication, plus optional async Cloudflare Custom IP List pusher.
-- `internal/server/`: isolated `http.Server` instances for the public decoy (`:8080`) and token-protected admin UI/API/Prometheus/exporters (`:9090`) with SHA-256 constant-time token comparison and CSRF checks on state-changing routes.
+- `internal/server/`: isolated `http.Server` instances for the public decoy (`:8080`, supporting zero-downtime `SIGHUP` reload) and token-protected admin UI/API/Prometheus/exporters (`:9090`) with SHA-256 constant-time token comparison and CSRF checks on state-changing routes (`POST /blocklist/remove`, `POST /admin/reload`).
 - `personas/`: built-in YAML decoy definitions and chained breadcrumbs.
 - `web/`: embedded `html/template` views and CSS with zero-dependency `fetch` live feed polling (zero Node build pipeline).
 

@@ -106,13 +106,16 @@ func runValidate(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := reg.ValidateHostMap(cfg.Persona.HostMap); err != nil {
+		return err
+	}
 	if _, err := filter.New(cfg); err != nil {
 		return err
 	}
 	if _, err := enrich.LoadCSV(cfg.Enrich.CIDRFile); err != nil {
 		return err
 	}
-	fmt.Printf("Config valid. Active persona: %s (%d routes)\n", p.Name, len(p.Routes))
+	fmt.Printf("Config valid. Active persona: %s (%d routes, %d host_map entries)\n", p.Name, len(p.Routes), len(cfg.Persona.HostMap))
 	return nil
 }
 
@@ -223,6 +226,9 @@ func runUp(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := reg.ValidateHostMap(cfg.Persona.HostMap); err != nil {
+		return err
+	}
 	clf, err := filter.New(cfg)
 	if err != nil {
 		return err
@@ -252,6 +258,7 @@ func runUp(args []string) error {
 
 	sessions := session.NewStore(session.DefaultMaxSessions, session.DefaultIdleTTL)
 	engine := responder.NewEngine(activePersona, cfg.LLM, nil, logger)
+	engine.SetRegistry(reg, cfg.Persona.HostMap, cfg.Persona.Active)
 	engine.SetLabyrinthEnabled(cfg.Labyrinth.Enabled)
 	engine.SetPersistentCache(st)
 
@@ -263,15 +270,52 @@ func runUp(args []string) error {
 	decoy.SetCloudflarePusher(cfPusher)
 	decoySrv := decoy.HTTPServer()
 
+	reloadAll := func() error {
+		newReg, err := persona.LoadRegistry(cfg.Persona.CustomDir)
+		if err != nil {
+			return fmt.Errorf("reload personas: %w", err)
+		}
+		if _, err := newReg.Get(cfg.Persona.Active); err != nil {
+			return fmt.Errorf("reload active persona: %w", err)
+		}
+		if err := newReg.ValidateHostMap(cfg.Persona.HostMap); err != nil {
+			return fmt.Errorf("reload host_map: %w", err)
+		}
+		newEnricher, err := enrich.LoadCSV(cfg.Enrich.CIDRFile)
+		if err != nil {
+			return fmt.Errorf("reload cidr_file: %w", err)
+		}
+		decoy.Reload(newReg, newEnricher)
+		logger.Info("honeyloop_reloaded", "personas", len(newReg.Names()), "cidr_file", cfg.Enrich.CIDRFile)
+		return nil
+	}
+
 	admin, err := server.NewAdminServer(cfg, st, engine, logger)
 	if err != nil {
 		return err
 	}
 	admin.SetMetrics(collector)
+	admin.SetReloadFunc(reloadAll)
 	adminSrv := admin.HTTPServer()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	sighupCh := make(chan os.Signal, 1)
+	signal.Notify(sighupCh, syscall.SIGHUP)
+	defer signal.Stop(sighupCh)
+	go func() {
+		for {
+			select {
+			case <-sighupCh:
+				if err := reloadAll(); err != nil {
+					logger.Error("sighup_reload_failed", "error", err)
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 
 	go func() {
 		ticker := time.NewTicker(6 * time.Hour)
