@@ -209,7 +209,7 @@ func (a *AdminServer) handleOverview(w http.ResponseWriter, r *http.Request) {
 
 	data := map[string]any{
 		"ActiveNav":     "overview",
-		"Persona":       a.cfg.Persona.Active,
+		"Persona":       a.personaHeaderLabel(),
 		"Stats":         stats,
 		"TotalDelaySec": fmt.Sprintf("%.1f", float64(stats.TotalDelayMs)/1000.0),
 		"DailyLLMCalls": dailyLLM,
@@ -271,7 +271,7 @@ func (a *AdminServer) handleSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	a.renderPage(w, "sessions", map[string]any{
 		"ActiveNav": "sessions",
-		"Persona":   a.cfg.Persona.Active,
+		"Persona":   a.personaHeaderLabel(),
 		"Sessions":  sessions,
 	})
 }
@@ -290,7 +290,7 @@ func (a *AdminServer) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	}
 	a.renderPage(w, "transcript", map[string]any{
 		"ActiveNav": "sessions",
-		"Persona":   a.cfg.Persona.Active,
+		"Persona":   a.personaHeaderLabel(),
 		"Session":   sess,
 		"Events":    events,
 	})
@@ -304,10 +304,21 @@ func (a *AdminServer) handleBlocklistPage(w http.ResponseWriter, r *http.Request
 	}
 	a.renderPage(w, "blocklist", map[string]any{
 		"ActiveNav": "blocklist",
-		"Persona":   a.cfg.Persona.Active,
+		"Persona":   a.personaHeaderLabel(),
 		"Blocklist": entries,
 		"CSRFToken": a.csrfToken,
 	})
+}
+
+func (a *AdminServer) personaHeaderLabel() string {
+	n := len(a.cfg.Persona.HostMap)
+	if n == 0 {
+		return a.cfg.Persona.Active
+	}
+	if n == 1 {
+		return fmt.Sprintf("%s (+1 host route)", a.cfg.Persona.Active)
+	}
+	return fmt.Sprintf("%s (+%d host routes)", a.cfg.Persona.Active, n)
 }
 
 func (a *AdminServer) handleBlocklistRemove(w http.ResponseWriter, r *http.Request) {

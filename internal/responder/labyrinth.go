@@ -20,7 +20,7 @@ func TryLabyrinth(method, reqPath, rawQuery, host, canaryToken string) (Result, 
 	}
 
 	// AI-agent honey-links accept GET, HEAD, and POST (e.g., MCP tool invocations).
-	if clean == "/.well-known/agent-verify" || strings.HasPrefix(clean, "/_hl_agent") {
+	if clean == "/.well-known/agent-verify" || hasPathPrefix(clean, "/_hl_agent") {
 		if strings.EqualFold(method, "GET") || strings.EqualFold(method, "HEAD") || strings.EqualFold(method, "POST") {
 			return renderAgentHoneyTrap(clean, canaryToken), true
 		}
@@ -34,9 +34,9 @@ func TryLabyrinth(method, reqPath, rawQuery, host, canaryToken string) (Result, 
 	switch {
 	case clean == "/openapi.json" || clean == "/swagger.json" || clean == "/api-docs":
 		return renderFakeOpenAPI(host), true
-	case clean == "/api/v1/records" || clean == "/api/v2/records" || strings.HasPrefix(clean, "/api/v1/export"):
+	case clean == "/api/v1/records" || clean == "/api/v2/records" || hasPathPrefix(clean, "/api/v1/export"):
 		return renderEndlessPagination(clean, rawQuery, canaryToken), true
-	case strings.HasPrefix(clean, "/files") || strings.HasPrefix(clean, "/archive") || strings.HasPrefix(clean, "/backups"):
+	case hasPathPrefix(clean, "/files") || hasPathPrefix(clean, "/archive") || hasPathPrefix(clean, "/backups"):
 		return renderRecursiveDirectory(clean), true
 	default:
 		return Result{}, false
@@ -204,6 +204,10 @@ func parseCursorPage(cursor string) int {
 		}
 	}
 	return 1
+}
+
+func hasPathPrefix(cleanPath, prefix string) bool {
+	return cleanPath == prefix || strings.HasPrefix(cleanPath, prefix+"/")
 }
 
 func shortHash(s string) string {

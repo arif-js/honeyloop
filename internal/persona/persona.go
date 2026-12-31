@@ -204,6 +204,8 @@ func normalizeHost(h string) string {
 	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
 		h = hostOnly
 	}
+	h = strings.TrimPrefix(h, "[")
+	h = strings.TrimSuffix(h, "]")
 	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
 	return h
 }

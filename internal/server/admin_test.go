@@ -277,3 +277,37 @@ func TestAdminReloadCSRFAndCallback(t *testing.T) {
 	}
 }
 
+func TestAdminHeaderShowsHostMapCount(t *testing.T) {
+	cfg := config.Default()
+	cfg.Server.AdminToken = testAdminKey
+	cfg.Persona.Active = "saas-api"
+	cfg.Persona.HostMap = map[string]string{
+		"admin.example.com": "admin-panel",
+		"*.mcp.example.com": "mcp-endpoint",
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := storage.Open(filepath.Join(t.TempDir(), "admin_hostmap.db"), logger)
+	if err != nil {
+		t.Fatalf("storage.Open failed: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	adm, err := NewAdminServer(cfg, st, nil, logger)
+	if err != nil {
+		t.Fatalf("NewAdminServer failed: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-Admin-Token", testAdminKey)
+	rec := httptest.NewRecorder()
+	adm.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /, got %d", rec.Code)
+	}
+	if got := adm.personaHeaderLabel(); got != "saas-api (+2 host routes)" {
+		t.Fatalf("expected personaHeaderLabel %q, got %q", "saas-api (+2 host routes)", got)
+	}
+	if !strings.Contains(rec.Body.String(), "saas-api (&#43;2 host routes)") {
+		t.Fatalf("expected host_map count in admin header, got body without badge")
+	}
+}
+

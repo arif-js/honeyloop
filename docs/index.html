@@ -9,7 +9,7 @@
   <meta property="og:title" content="Honeyloop - Self-Hosted Go HTTP Honeypot &amp; Tarpit" />
   <meta property="og:description" content="Trap automated scanners and AI recon bots in sticky decoy loops while collecting clean Nginx, Caddy, Cloudflare, and CrowdSec blocklists." />
   <meta property="og:image" content="./logo.png" />
-  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="Honeyloop - Self-Hosted Go HTTP Honeypot &amp; Tarpit" />
   <meta name="twitter:description" content="Zero-CGO Go HTTP honeypot and tarpit with canary tokens, endless labyrinths, Prometheus /metrics, and edge blocklist exporters." />
   <meta name="twitter:image" content="./logo.png" />
@@ -339,21 +339,29 @@
         </div>
       </div>
 
-      <!-- v1.1.0 Capabilities Grid -->
+      <!-- v1.2.0 Capabilities Grid -->
       <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div class="honey-card rounded-2xl p-5">
-          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Per-Session Canaries</p>
-          <h3 class="mt-1 text-base font-bold text-white">Cross-IP Token Correlation</h3>
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Multi-Persona Routing</p>
+          <h3 class="mt-1 text-base font-bold text-white">Host-Header Disguises</h3>
           <p class="mt-2 text-sm leading-relaxed text-slate-300">
-            Plants a unique <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">hlk_*</code> canary across all 4 personas. Replaying it in any path, header, query, or body escalates straight to Tier 3 and links the origin IP in alerts.
+            Map exact and wildcard hostnames via <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">persona.host_map</code> so one binary serves <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">api.*</code>, <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">admin.*</code>, and <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">mcp.*</code> traps simultaneously.
           </p>
         </div>
 
         <div class="honey-card rounded-2xl p-5">
-          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Stateful Fake Auth</p>
-          <h3 class="mt-1 text-base font-bold text-white">Decoy Cookies &amp; Synthetic JWTs</h3>
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">AI-Agent Honey-Links</p>
+          <h3 class="mt-1 text-base font-bold text-white">Invisible Crawler &amp; Agent Traps</h3>
           <p class="mt-2 text-sm leading-relaxed text-slate-300">
-            Login traps set an <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">hl_session</code> cookie, mint a believable synthetic JWT, and unlock deeper fake authenticated endpoints on follow-up requests.
+            Embeds hidden <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">/_hl_agent/</code> links in HTML responses and <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">robots.txt</code>. Humans never click them; autonomous scrapers and agents trigger instant Tier 3 containment.
+          </p>
+        </div>
+
+        <div class="honey-card rounded-2xl p-5">
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Per-Session Canaries</p>
+          <h3 class="mt-1 text-base font-bold text-white">Cross-IP Token Correlation</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-300">
+            Plants unique <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">hlk_*</code> canaries and stateful <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">hl_session</code> fake logins. Replaying a canary from another IP escalates straight to Tier 3 and links the origin.
           </p>
         </div>
 
@@ -366,18 +374,10 @@
         </div>
 
         <div class="honey-card rounded-2xl p-5">
-          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Persistent LLM Cache</p>
-          <h3 class="mt-1 text-base font-bold text-white">Survives Restarts In SQLite</h3>
+          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Zero-Downtime Reload</p>
+          <h3 class="mt-1 text-base font-bold text-white">Live Personas, GeoIP &amp; Metrics</h3>
           <p class="mt-2 text-sm leading-relaxed text-slate-300">
-            When optional Ollama, OpenAI, or Anthropic mode is enabled, generated decoy replies are cached in SQLite with TTL pruning alongside hard per-IP and daily caps.
-          </p>
-        </div>
-
-        <div class="honey-card rounded-2xl p-5">
-          <p class="font-mono text-xs font-bold uppercase tracking-wider text-amber-400">Observability</p>
-          <h3 class="mt-1 text-base font-bold text-white">Prometheus /metrics &amp; Offline GeoIP</h3>
-          <p class="mt-2 text-sm leading-relaxed text-slate-300">
-            Zero-dependency Prometheus exposition on <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">:9090/metrics</code> plus pure-Go offline CSV CIDR-to-Country/ASN lookup with zero outbound lookups.
+            Send <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">SIGHUP</code> or click Reload in <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">:9090</code> to swap custom YAML personas and offline CIDR GeoIP tables live alongside Prometheus <code class="rounded bg-slate-800 px-1 py-0.5 text-amber-300">/metrics</code>.
           </p>
         </div>
 
@@ -538,7 +538,7 @@
 
         <div class="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-5 text-xs text-slate-400">
           <span>Honeyloop is 100% open-source software licensed under MIT. Deploy on an isolated subdomain.</span>
-          <a href="https://github.com/arif-js/honeyloop/releases/tag/v1.1.0" target="_blank" rel="noopener noreferrer" class="font-mono text-amber-400/90 transition hover:text-amber-300">v1.1.0</a>
+          <a href="https://github.com/arif-js/honeyloop/releases/tag/v1.2.0" target="_blank" rel="noopener noreferrer" class="font-mono text-amber-400/90 transition hover:text-amber-300">v1.2.0</a>
         </div>
       </div>
     </section>

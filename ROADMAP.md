@@ -21,17 +21,11 @@ This roadmap tracks shipped milestones and planned work for Honeyloop. Every fea
 - Edge and firewall exporters (`/blocklist.caddy`, `/blocklist.cloudflare`, `/blocklist.crowdsec`, CLI `--format plain|nginx|caddy|cloudflare|crowdsec|json`) plus optional async Cloudflare Custom IP List sync.
 - Pure-Go offline CSV CIDR-to-Country/ASN enrichment (`enrich.cidr_file`) surfaced in the admin UI and webhooks.
 
-## Active Work (v1.2.0)
-
-### Phase 1: Site Polish (v1.1.0 Sync)
-- [x] Sync `docs/index.html` with all v1.1.0 capabilities, interactive labyrinth probe, and release link.
-- [x] Add Open Graph, Twitter Card, and meta description tags to `docs/index.html`.
-- [x] Add a copyable Blocklists & Metrics tab to the deploy section on `docs/index.html`.
-
-### Phase 2: Deception & Multi-Tenant Traps
-- [x] **Host-based multi-persona routing:** Map exact and wildcard `Host` headers (`persona.host_map`) to different personas so one Honeyloop binary can impersonate an entire staging environment.
-- [x] **Hidden AI-agent honey-links & behavioral tagging:** Plant zero-visibility agent-only links and OpenAPI hints (`/_hl_agent/*`, `/.well-known/agent-verify`), tag hits as `ai_agent_suspected` at Tier 3, and track `honeyloop_ai_agent_hits_total` in Prometheus `/metrics`.
-- [x] **Zero-downtime `SIGHUP` & admin reload:** Reload custom YAML personas and `enrich.cidr_file` atomically without restarting or clearing active sessions and canary indices.
+### v1.2.0 (Deception & Multi-Tenant Traps)
+- Host-based multi-persona routing (`persona.host_map`) supporting exact and wildcard (`*.domain`) `Host` matching with fallback to `persona.active`.
+- Hidden AI-agent honey-links (`/_hl_agent/*`, `/.well-known/agent-verify`) planted across personas and the labyrinth, tagged as `ai_agent_suspected` at Tier 3 and tracked via `honeyloop_ai_agent_hits_total` on `:9090/metrics`.
+- Zero-downtime `SIGHUP` and CSRF-protected `POST /admin/reload` reload for custom YAML personas and `enrich.cidr_file` without clearing active sessions or canary indices.
+- Project site (`docs/index.html`) synced with Open Graph/Twitter Card metadata and a copyable Blocklists & Metrics deploy tab.
 
 ## Planned Next
 

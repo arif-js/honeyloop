@@ -107,6 +107,7 @@ func TestResolveForHostExactWildcardAndFallback(t *testing.T) {
 		"*.staging.example":         "devops-staging",
 		"*.mcp.staging.example":     "mcp-endpoint",
 		"exact.mcp.staging.example": "saas-api",
+		"::1":                       "devops-staging",
 	}
 
 	if err := reg.ValidateHostMap(hostMap); err != nil {
@@ -125,6 +126,8 @@ func TestResolveForHostExactWildcardAndFallback(t *testing.T) {
 		{"ci.staging.example", "devops-staging"},
 		{"agent1.mcp.staging.example:443", "mcp-endpoint"},
 		{"exact.mcp.staging.example", "saas-api"},
+		{"[::1]", "devops-staging"},
+		{"[::1]:8080", "devops-staging"},
 		{"staging.example", "saas-api"}, // wildcard *.staging.example does not match bare apex
 		{"unknown.other.org", "saas-api"},
 		{"", "saas-api"},

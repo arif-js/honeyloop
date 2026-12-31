@@ -91,6 +91,11 @@ func TestTryLabyrinthIgnoresNonMatchingRoutes(t *testing.T) {
 	if _, ok := TryLabyrinth("GET", "/.env", "", "", "saas-api"); ok {
 		t.Fatalf("expected GET /.env not to trigger labyrinth")
 	}
+	for _, sibling := range []string{"/_hl_agent_anything", "/files_other", "/archive_old", "/backups_test", "/api/v1/export_other"} {
+		if _, ok := TryLabyrinth("GET", sibling, "", "", ""); ok {
+			t.Fatalf("expected sibling path %q not to match labyrinth prefix", sibling)
+		}
+	}
 }
 
 func TestTryLabyrinthCapsDeepDirectoryLinks(t *testing.T) {

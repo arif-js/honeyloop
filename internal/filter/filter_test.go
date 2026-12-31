@@ -152,6 +152,12 @@ func TestClassifyTiersAndFCrDNSVerification(t *testing.T) {
 			path:     "/.well-known/agent-verify",
 			wantTier: Tier3Attacker,
 		},
+		{
+			name:     "sibling prefix _hl_agent_anything does not false-trigger AI agent tag",
+			ip:       "203.0.113.43",
+			path:     "/_hl_agent_anything",
+			wantTier: Tier2Noise,
+		},
 	}
 
 	for _, tc := range cases {

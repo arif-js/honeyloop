@@ -269,8 +269,6 @@ var sensitivePaths = []struct {
 	{"/api-docs", "api_docs_probe"},
 	{"/auth/login", "auth_probe"},
 	{"/login", "auth_probe"},
-	{"/_hl_agent", "ai_agent_suspected"},
-	{"/.well-known/agent-verify", "ai_agent_suspected"},
 }
 
 var exploitPatterns = []struct {
@@ -306,6 +304,10 @@ func detectTags(reqPath, rawQuery, bodySnippet string) []string {
 		}
 	}
 
+	cleanLowerPath := strings.TrimRight(strings.TrimSpace(lowerPath), "/")
+	if cleanLowerPath == "/_hl_agent" || strings.HasPrefix(cleanLowerPath, "/_hl_agent/") || cleanLowerPath == "/.well-known/agent-verify" {
+		add("ai_agent_suspected")
+	}
 	for _, sp := range sensitivePaths {
 		if strings.Contains(lowerPath, sp.needle) {
 			add(sp.tag)
